@@ -50,6 +50,8 @@ python3 scripts/self_test.py
 
 `self_test.py` covers the bundled demo (assets, terms, PNG rendering, `apply-style` reuse), an advanced fixture (HSL/CSS variables/descendant CSS/pt-em/nested SVG/CJK and full-width terms/JSON-Schema contract), gradient + clipPath asset embedding and geometric placement, partial/error inputs, `doctor`, `batch`, deterministic SVG/config/report hashes, and core unit checks.
 
+A GitHub Actions recipe is provided at `ci/github-actions.yml` (installs `librsvg2-bin`, runs syntax checks and `self_test.py` on Python 3.9/3.12). Copy it to `.github/workflows/self-test.yml` with a token that has `workflow` scope to activate it.
+
 ## Scope & honesty
 
 - This is a deterministic SVG re-styling tool: it does not invent scientific data, change chart types, coordinates or layout, or redraw figures with generative models.

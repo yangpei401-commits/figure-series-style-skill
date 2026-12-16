@@ -89,4 +89,4 @@ python3 <skill_dir>/scripts/unify_series.py validate --output /app/output
 - 术语替换只处理 `terms.csv` 列出的变体（精确/词边界/分隔符变体、英文大小写不敏感、全角兼容字符）；不做未列出的翻译、词形还原或语义改写。全角变体若以混合宽度出现，可能需在表格中补充变体或规范化工作副本。
 - 位图输入只提供降级说明，本次未用位图样例执行验证。
 - `result.json` 中 `generated_at` 与 `duration_seconds` 属运行信息会变化；确定性验证以 SVG 哈希、`style_config.json` 映射与 `validation_report.html` 为准。
-- GitHub 公开链接已写入提交目录根路径 `GITHUB_URL.txt`：`https://github.com/yangpei401-commits/figure-series-style-skill`（仓库根即本提交包内容，入口为 `SKILL.md`）；已用未登录请求确认仓库页面与该文件可公开访问。仓库另附 `docs/preview/` 预览图与 CI 工作流（仅展示/自动化用，不属于提交包）。仓库内文件与提交包一致，不含账号、密码、令牌或 API Key。
+- GitHub 公开链接已写入提交目录根路径 `GITHUB_URL.txt`：`https://github.com/yangpei401-commits/figure-series-style-skill`（仓库根即本提交包内容，入口为 `SKILL.md`）；已用未登录请求确认仓库页面与该文件可公开访问。仓库另附 `docs/preview/` 预览图、样例验证报告与 CI 配置模板 `ci/github-actions.yml`（当前令牌无 `workflow` 权限，启用时复制到 `.github/workflows/`；这些仅展示/自动化用，不属于提交包）。仓库内文件与提交包一致，不含账号、密码、令牌或 API Key。
