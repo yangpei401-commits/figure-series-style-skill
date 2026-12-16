@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import argparse
 import copy
+import html as html_lib
 import json
 import os
+import platform
 import re
 import shutil
 import sys
@@ -32,8 +34,9 @@ from series_core import (  # noqa: E402
     build_font_size_map, build_stroke_map, load_terms, compile_terms,
     apply_terms_root, parse_assets_map, find_asset_targets,
     replace_target_with_asset, svg_viewbox, svg_dimensions, render_png_with_fallback,
-    sha256_file, color_dist, rgb_to_hsl, hex_to_rgb, DEFAULT_PALETTE, DEFAULT_FONT_SIZES,
-    DEFAULT_TOKENS, COLOR_PROPS,
+    sha256_file, color_dist, color_dist_lab, rgb_to_hsl, hex_to_rgb, DEFAULT_PALETTE,
+    DEFAULT_FONT_SIZES, DEFAULT_TOKENS, COLOR_PROPS, font_size_to_px, collect_css_vars,
+    normalized_family,
 )
 
 
@@ -308,13 +311,19 @@ def _collect_result_fields(obj):
 
     def rec(node, in_result=False):
         if isinstance(node, dict):
-            if in_result:
-                props = node.get("properties")
-                if isinstance(props, dict):
-                    for kk in props.keys():
-                        add_name(kk)
-                    rec(props, True)
-                elif any(str(k).lower() in _FIELD_LIST_KEYS for k in node.keys()):
+            props = node.get("properties")
+            looks_like_schema = isinstance(props, dict) and (
+                str(node.get("type", "")).lower() == "object" or "required" in node
+                or "$schema" in node or in_result
+            )
+            if looks_like_schema:
+                for kk in props.keys():
+                    add_name(kk)
+                for kk, vv in props.items():
+                    if isinstance(vv, dict) and ("properties" in vv or vv.get("type") == "object"):
+                        rec(vv, True)
+            if in_result and not looks_like_schema:
+                if any(str(k).lower() in _FIELD_LIST_KEYS for k in node.keys()):
                     pass  # spec wrapper; handled below
                 else:
                     for kk in node.keys():
@@ -322,13 +331,15 @@ def _collect_result_fields(obj):
                             add_name(kk)
             for k, v in node.items():
                 lk = str(k).lower()
-                if lk in _FIELD_LIST_KEYS:
+                if lk == "required" and isinstance(v, list) and looks_like_schema:
+                    add_field_list([x for x in v if isinstance(x, str)])
+                elif lk in _FIELD_LIST_KEYS:
                     add_field_list(v)
                     if isinstance(v, dict):
                         rec(v, True)
                 elif lk in _RESULT_CONTAINER_KEYS:
                     rec(v, True)
-                elif isinstance(v, (dict, list)):
+                elif isinstance(v, (dict, list)) and lk not in _META_KEYS:
                     rec(v, in_result)
         elif isinstance(node, list):
             for item in node:
@@ -347,6 +358,8 @@ def interpret_contract(contract, figure_stems, case_id):
         "extra_paths": [],
         "required_result_fields": [],
         "notes": [],
+        "warnings": [],
+        "schema_detected": False,
     }
     for stem in figure_stems:
         info["figure_paths"][stem] = {"svg": f"figures/{stem}.svg", "png": f"figures/{stem}.png"}
@@ -356,6 +369,11 @@ def interpret_contract(contract, figure_stems, case_id):
     strings = []
     _collect_strings(contract, strings)
     info["required_result_fields"] = _collect_result_fields(contract)
+    try:
+        raw_json = json.dumps(contract, ensure_ascii=False)
+        info["schema_detected"] = ('"properties"' in raw_json and '"type"' in raw_json)
+    except Exception:
+        pass
 
     def _is_path_like(s):
         s = s.strip().replace("\\", "/")
@@ -415,6 +433,9 @@ def interpret_contract(contract, figure_stems, case_id):
             if base.lower() not in ("variant.json",):
                 info["extra_paths"].append(s.lstrip("./"))
     info["extra_paths"] = list(dict.fromkeys(info["extra_paths"]))
+    if not path_strings and not info["required_result_fields"] and not isinstance(contract, (str, list)) or (
+            isinstance(contract, (dict, list)) and not path_strings and not info["required_result_fields"]):
+        info["warnings"].append("output_contract shape was not recognised beyond generic scanning; see contract.raw")
     return info
 
 
@@ -436,6 +457,21 @@ def extract_text_fragments(root):
         if el.tail and el.tail.strip() and tag == "tspan":
             frags.append(el.tail.strip())
     return frags
+
+
+_NUM_TOKEN_RE = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+
+
+def extract_numeric_tokens(root):
+    """Numeric values appearing in visible text (for scientific-content fidelity checks)."""
+    counter = Counter()
+    for frag in extract_text_fragments(root):
+        for tok in _NUM_TOKEN_RE.findall(frag):
+            try:
+                counter[round(float(tok), 6)] += 1
+            except ValueError:
+                continue
+    return counter
 
 
 def count_shape_elements(root):
@@ -696,6 +732,25 @@ def validate_figure(raw_root, out_root, is_asset_replaced, palette_values, token
     else:
         check("shape_count_unchanged", raw_shapes == out_shapes, f"raw={raw_shapes} out={out_shapes}")
 
+    raw_nums, out_nums = extract_numeric_tokens(raw_root), extract_numeric_tokens(out_root)
+    check("numeric_text_preserved", raw_nums == out_nums,
+          "numeric tokens identical" if raw_nums == out_nums else
+          f"raw={dict(raw_nums)} out={dict(out_nums)}")
+
+    if not is_asset_replaced:
+        try:
+            rb = core.compute_bbox(list(iter_elements(raw_root)))
+            ob = core.compute_bbox(list(iter_elements(out_root)))
+            if rb is None or ob is None:
+                bbox_close, _ = (rb is None and ob is None), f"raw={rb} out={ob}"
+            else:
+                bbox_close = all(abs(float(a) - float(b)) <= 0.05 for a, b in zip(rb, ob))
+            check("layout_bbox_stable", bbox_close, f"raw={rb} out={ob}")
+        except Exception as exc:
+            check("layout_bbox_stable", False, f"bbox comparison failed: {exc}")
+    else:
+        check("layout_bbox_stable", True, "skipped strict bbox equality (asset replacement permitted)")
+
     colors = extract_colors_in_svg(out_root)
     violations = {c: n for c, n in colors.items() if c not in palette_values}
     check("palette_compliant", not violations, "all colours in palette" if not violations else f"unexpected={violations}")
@@ -835,18 +890,20 @@ def run_pipeline(args):
     expected_roots = {stem: copy.deepcopy(root) for stem, root in work_roots.items()}
 
     # ---- 5. colour clustering & maps -------------------------------------
-    usage = collect_colors(list(raw_roots.values()))
+    var_map = collect_css_vars(list(raw_roots.values()))
+    usage = collect_colors(list(raw_roots.values()), var_map)
     color_map, clusters = build_color_map(tokens, usage, style_meta.get("explicit_color_map"))
     orig_sizes, size_votes = core.collect_font_size_votes(list(raw_roots.values()))
     font_size_map = build_font_size_map(orig_sizes, tokens, size_votes)
     orig_widths = core._extract_strokes_from_roots(list(raw_roots.values()))
     stroke_map = build_stroke_map(orig_widths, tokens)
-    engine = StyleEngine(tokens, color_map=color_map, font_size_map=font_size_map, stroke_map=stroke_map)
+    engine = StyleEngine(tokens, color_map=color_map, font_size_map=font_size_map, stroke_map=stroke_map,
+                         var_map=var_map)
     # make sure palette has all semantic roles
     for role, val in DEFAULT_PALETTE.items():
         tokens["palette"].setdefault(role, val)
     step("mappings", colors={h: {"role": v["role"], "target": v["target"]} for h, v in color_map.items()},
-         font_sizes=font_size_map, stroke_widths=stroke_map)
+         font_sizes=font_size_map, stroke_widths=stroke_map, css_variables=var_map)
 
     # ---- 6. assets preparation -------------------------------------------
     asset_library = {}
@@ -901,7 +958,11 @@ def run_pipeline(args):
         src_path = next(p for p in series_files if p.stem == stem)
         fig_name = src_path.name
         raw_root = raw_roots[stem]
-        # normalize styles
+        # inline CSS rules (incl. descendant/child selectors) then rewrite attributes
+        try:
+            inline_simple_css(work_root, engine, strip_classes=False)
+        except Exception:
+            pass
         engine.process_root(work_root)
         # asset substitutions after normalization
         placements = process_figure(work_root, engine, None, asset_library, fig_name, disc["asset_entries"])
@@ -920,7 +981,8 @@ def run_pipeline(args):
         # previews
         png_info = {"ok": False, "skipped": True}
         if not args.skip_png:
-            png_info = render_png_with_fallback(svg_path, png_path, width=args.render_width)
+            png_info = render_png_with_fallback(svg_path, png_path, width=args.render_width,
+                                                allow_pip=bool(getattr(args, "allow_pip", False)))
             png_info["required"] = True
         png_rel_posix = png_rel.replace("\\", "/") if png_path.exists() else None
         png_abs = str(png_path) if png_path.exists() else None
@@ -973,7 +1035,8 @@ def run_pipeline(args):
     palette_values = sorted(set(v.lower() for v in tokens["palette"].values()))
     style_config = {
         "schema": "series-style-config/v1",
-        "skill": {"name": SKILL_NAME, "version": VERSION, "script": "scripts/unify_series.py"},
+        "skill": {"name": SKILL_NAME, "version": VERSION, "algorithm_version": core.ALGORITHM_VERSION,
+                  "script": "scripts/unify_series.py"},
         "case_id": case_id,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source": {
@@ -992,6 +1055,7 @@ def run_pipeline(args):
         "color_role_map": {h: {"role": v["role"], "target": v["target"], "count": v.get("count", 0)} for h, v in color_map.items()},
         "font_size_map": {k: v for k, v in font_size_map.items()},
         "stroke_width_map": {k: v for k, v in stroke_map.items()},
+        "css_variables": dict(var_map),
         "palette_values": palette_values,
         "asset_library": asset_outputs,
         "terms": {
@@ -1148,7 +1212,7 @@ def run_pipeline(args):
     )
     result = {
         "schema": "series-unify-result/v1",
-        "skill": {"name": SKILL_NAME, "version": VERSION},
+        "skill": {"name": SKILL_NAME, "version": VERSION, "algorithm_version": core.ALGORITHM_VERSION},
         "case_id": case_id,
         "challenge_id": "challenge-c6011c12",
         "status": status,
@@ -1206,6 +1270,15 @@ def run_pipeline(args):
     if result["unfilled_contract_fields"]:
         result["limitations"].append(
             "Contract fields not derivable automatically were left null: " + ", ".join(result["unfilled_contract_fields"]))
+    result["contract_diagnostics"] = {
+        "found": contract is not None,
+        "required_fields": contract_info["required_result_fields"],
+        "unfilled_fields": list(result["unfilled_contract_fields"]),
+        "extra_paths": contract_info["extra_paths"],
+        "schema_detected": bool(contract_info.get("schema_detected")),
+        "warnings": contract_info.get("warnings", []),
+        "notes": contract_info.get("notes", []),
+    }
 
     result_path = output_dir / "result.json"
     write_json(result_path, result)
@@ -1221,6 +1294,22 @@ def run_pipeline(args):
         if "style_guide.md" not in result["files"]:
             result["files"].append("style_guide.md")
         write_json(result_path, result)
+
+    # ---- 14b. self-contained HTML validation report ----------------------
+    report_html_path = output_dir / "validation_report.html"
+    try:
+        report_html_path.write_text(build_validation_report_html(case_id, result, tokens, style_config), encoding="utf-8")
+        if not any(o.get("role") == "validation_report" for o in result["outputs"]):
+            result["outputs"].append({
+                "id": "doc:validation_report", "role": "validation_report",
+                "path": str(report_html_path), "relative_path": "validation_report.html", "format": "html",
+                "description": "Human-readable validation report: checks, palette, mappings, assets, terms and limitations",
+            })
+            if "validation_report.html" not in result["files"]:
+                result["files"].append("validation_report.html")
+            write_json(result_path, result)
+    except Exception as exc:
+        log.setdefault("warnings", []).append(f"validation_report.html generation failed: {exc}")
 
     # contract extra placeholder files (only if they look like plain text reports we can honestly provide)
     for extra in contract_info["extra_paths"]:
@@ -1243,19 +1332,109 @@ def run_pipeline(args):
     write_json(work_dir / "validation_report.json", validation)
     write_json(work_dir / "style_tokens_resolved.json", tokens)
 
-    print(json.dumps({
-        "status": status, "case_id": case_id, "figures": stems,
-        "output_dir": str(output_dir), "result_json": str(result_path),
-        "validation_passed": validation["passed"],
-        "checks": f"{validation['summary']['checks_passed']}/{validation['summary']['checks_total']}",
-        "limitations": result["limitations"],
-        "unfilled_contract_fields": result["unfilled_contract_fields"],
-    }, ensure_ascii=False, indent=2))
+    if not getattr(args, "quiet", False):
+        print(json.dumps({
+            "status": status, "case_id": case_id, "figures": stems,
+            "output_dir": str(output_dir), "result_json": str(result_path),
+            "validation_passed": validation["passed"],
+            "checks": f"{validation['summary']['checks_passed']}/{validation['summary']['checks_total']}",
+            "limitations": result["limitations"],
+            "unfilled_contract_fields": result["unfilled_contract_fields"],
+        }, ensure_ascii=False, indent=2))
     return 0 if status != "error" else 1
 
 
 def asset_checks_failed(asset_checks):
     return any(not c["passed"] for c in asset_checks if c["name"].startswith("asset:"))
+
+
+def build_validation_report_html(case_id, result, tokens, style_config):
+    """Self-contained HTML validation report (no external assets, works offline)."""
+    e = html_lib.escape
+
+    def esc(v):
+        return e(str(v if v is not None else ""))
+
+    val = result.get("validation", {})
+    summary = val.get("summary", {})
+    parts = [
+        "<!DOCTYPE html>", "<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">",
+        f"<title>Validation report - {esc(case_id)}</title>",
+        "<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;margin:28px;color:#1f2933;background:#fff;line-height:1.5}"
+        "h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}"
+        "table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0}"
+        "th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f4f6f8}"
+        ".ok{color:#0f7b3f;font-weight:600}.bad{color:#b42318;font-weight:600}.muted{color:#6b7280}"
+        "code{font-family:ui-monospace,Consolas,monospace;font-size:12px}"
+        ".swatch{display:inline-block;width:14px;height:14px;border:1px solid #cbd2d9;border-radius:2px;vertical-align:-2px;margin-right:6px}"
+        "</style></head><body>",
+        f"<h1>Validation report - {esc(case_id)}</h1>",
+        f"<p class=\"muted\">Skill <code>{esc(SKILL_NAME)}</code> v{esc(result.get('skill', {}).get('version', VERSION))} "
+        f"(algorithm {esc(result.get('skill', {}).get('algorithm_version', core.ALGORITHM_VERSION))}) - "
+        f"status <b class=\"{'ok' if result.get('status') == 'success' else 'bad'}\">{esc(result.get('status'))}</b>, "
+        f"checks {esc(summary.get('checks_passed', 0))}/{esc(summary.get('checks_total', 0))} passed.</p>",
+    ]
+    if result.get("limitations"):
+        parts.append("<h2>Limitations</h2><ul>" + "".join(f"<li>{esc(x)}</li>" for x in result["limitations"]) + "</ul>")
+    parts.append("<h2>Palette</h2><table><tr><th>Role</th><th>Hex</th><th>Preview</th></tr>")
+    for role, val_hex in tokens.get("palette", {}).items():
+        parts.append(f"<tr><td>{esc(role)}</td><td><code>{esc(val_hex)}</code></td>"
+                     f"<td><span class=\"swatch\" style=\"background:{esc(val_hex)}\"></span></td></tr>")
+    parts.append("</table>")
+    parts.append("<h2>Figures &amp; checks</h2><table><tr><th>Figure</th><th>Check</th><th>Passed</th><th>Detail</th></tr>")
+    for fig in val.get("figures", []):
+        for c in fig.get("checks", []):
+            cls = "ok" if c.get("passed") else "bad"
+            parts.append(f"<tr><td>{esc(fig.get('figure'))}</td><td>{esc(c.get('name'))}</td>"
+                         f"<td class=\"{cls}\">{'yes' if c.get('passed') else 'NO'}</td><td>{esc(c.get('detail'))}</td></tr>")
+    for c in val.get("assets", []):
+        cls = "ok" if c.get("passed") else "bad"
+        parts.append(f"<tr><td>assets</td><td>{esc(c.get('name'))}</td>"
+                     f"<td class=\"{cls}\">{'yes' if c.get('passed') else 'NO'}</td><td>{esc(c.get('detail'))}</td></tr>")
+    for c in val.get("checks", []):
+        if c.get("figure"):
+            continue
+        cls = "ok" if c.get("passed") else "bad"
+        parts.append(f"<tr><td>global</td><td>{esc(c.get('name'))}</td>"
+                     f"<td class=\"{cls}\">{'yes' if c.get('passed') else 'NO'}</td><td>{esc(c.get('detail'))}</td></tr>")
+    parts.append("</table>")
+    parts.append("<h2>Colour role map</h2><table><tr><th>Source</th><th>Role</th><th>Target</th><th>Count</th></tr>")
+    for src, info in style_config.get("color_role_map", {}).items():
+        parts.append(f"<tr><td><code>{esc(src)}</code></td><td>{esc(info.get('role'))}</td>"
+                     f"<td><code>{esc(info.get('target'))}</code></td><td>{esc(info.get('count'))}</td></tr>")
+    parts.append("</table>")
+    if style_config.get("css_variables"):
+        parts.append("<h2>CSS custom properties resolved</h2><table><tr><th>Name</th><th>Value</th></tr>")
+        for k, v in style_config["css_variables"].items():
+            parts.append(f"<tr><td><code>{esc(k)}</code></td><td><code>{esc(v)}</code></td></tr>")
+        parts.append("</table>")
+    am = result.get("asset_mapping", {})
+    parts.append("<h2>Assets</h2>")
+    if am.get("placements"):
+        parts.append("<table><tr><th>Figure</th><th>Object</th><th>Status</th><th>Method</th><th>BBox</th></tr>")
+        for pl in am["placements"]:
+            bbox = pl.get("bbox")
+            parts.append(f"<tr><td>{esc(pl.get('figure'))}</td><td>{esc(pl.get('object'))}</td>"
+                         f"<td>{esc(pl.get('status'))}</td><td>{esc(pl.get('method'))}</td><td>{esc(bbox)}</td></tr>")
+        parts.append("</table>")
+    else:
+        parts.append("<p class=\"muted\">No asset substitutions in this case.</p>")
+    parts.append("<h2>Terminology</h2>")
+    terms = result.get("terms", [])
+    if terms:
+        parts.append("<table><tr><th>Variant</th><th>Canonical</th><th>Replacements</th></tr>")
+        for t in terms:
+            parts.append(f"<tr><td>{esc(t.get('from'))}</td><td>{esc(t.get('to'))}</td><td>{esc(t.get('count'))}</td></tr>")
+        parts.append("</table>")
+    else:
+        parts.append("<p class=\"muted\">No terminology replacements in this case.</p>")
+    cd = result.get("contract_diagnostics", {})
+    parts.append("<h2>Output contract diagnostics</h2><table><tr><th>Field</th><th>Value</th></tr>")
+    for k in ("found", "schema_detected", "required_fields", "unfilled_fields", "extra_paths", "warnings"):
+        parts.append(f"<tr><td>{esc(k)}</td><td><code>{esc(json.dumps(cd.get(k), ensure_ascii=False))}</code></td></tr>")
+    parts.append("</table>")
+    parts.append("</body></html>")
+    return "\n".join(parts) + "\n"
 
 
 def build_style_guide(case_id, tokens, style_config, asset_map, validation):
@@ -1368,14 +1547,20 @@ def apply_style_command(args):
     report_all = []
     rc = 0
     for src_path in inputs:
-        engine = StyleEngine(tokens, color_map=dict(color_map), font_size_map=dict(font_map), stroke_map=dict(stroke_map))
         try:
             root = parse_svg(src_path)
         except Exception as exc:
             report_all.append({"input": str(src_path), "ok": False, "error": str(exc)})
             rc = 1
             continue
+        var_map = collect_css_vars([root])
+        engine = StyleEngine(tokens, color_map=dict(color_map), font_size_map=dict(font_map),
+                             stroke_map=dict(stroke_map), var_map=var_map)
         raw_copy = copy.deepcopy(root)
+        try:
+            inline_simple_css(root, engine, strip_classes=False)
+        except Exception:
+            pass
         engine.process_root(root)
         # output path
         if args.output:
@@ -1393,7 +1578,8 @@ def apply_style_command(args):
             if len(inputs) > 1 or png_p.is_dir() or png_p.suffix.lower() != ".png":
                 png_p.mkdir(parents=True, exist_ok=True)
                 png_p = png_p / (src_path.stem + ".png")
-            png_res = render_png_with_fallback(out_p, png_p, width=args.render_width)
+            png_res = render_png_with_fallback(out_p, png_p, width=args.render_width,
+                                               allow_pip=bool(getattr(args, "allow_pip", False)))
             png_res["path"] = str(png_p)
         # validation basic
         out_root = parse_svg(out_p)
@@ -1414,9 +1600,13 @@ def apply_style_command(args):
         if not val["passed"]:
             rc = 1
     if args.report:
-        write_json(Path(args.report).resolve(), {"schema": "series-apply-style-report/v1", "results": report_all})
-    print(json.dumps({"schema": "series-apply-style/v1", "status": "success" if rc == 0 else "partial",
-                      "results": outputs}, ensure_ascii=False, indent=2))
+        write_json(Path(args.report).resolve(), {"schema": "series-apply-style-report/v1",
+                                                 "skill": {"name": SKILL_NAME, "version": VERSION,
+                                                           "algorithm_version": core.ALGORITHM_VERSION},
+                                                 "results": report_all})
+    if not getattr(args, "quiet", False):
+        print(json.dumps({"schema": "series-apply-style/v1", "status": "success" if rc == 0 else "partial",
+                          "results": outputs}, ensure_ascii=False, indent=2))
     return rc
 
 
@@ -1450,6 +1640,13 @@ def validate_command(args):
         if p.suffix.lower() == ".png":
             if not core._png_ok(p):
                 report["issues"].append(f"invalid png {rel}")
+        if p.suffix.lower() == ".html":
+            try:
+                html_text = p.read_text(encoding="utf-8")
+                if "<html" not in html_text.lower() or "Validation report" not in html_text:
+                    report["issues"].append(f"html report looks malformed: {rel}")
+            except Exception as exc:
+                report["issues"].append(f"unreadable html report {rel}: {exc}")
     report["validation_passed"] = bool(result.get("validation", {}).get("passed"))
     report["valid"] = not report["issues"] and report["result_exists"] and report["validation_passed"]
     print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -1457,9 +1654,76 @@ def validate_command(args):
 
 
 def preview_command(args):
-    res = render_png_with_fallback(Path(args.svg).resolve(), Path(args.png).resolve(), width=args.width)
+    res = render_png_with_fallback(Path(args.svg).resolve(), Path(args.png).resolve(), width=args.width,
+                                   allow_pip=bool(getattr(args, "allow_pip", False)))
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0 if res.get("ok") else 1
+
+
+def _backend_status():
+    status = {"cairosvg_module": False, "rsvg_convert": bool(shutil.which("rsvg-convert")),
+              "inkscape": bool(shutil.which("inkscape")), "imagemagick": bool(shutil.which("magick") or shutil.which("convert")),
+              "browser": core._find_browser()}
+    try:
+        import importlib.util
+        status["cairosvg_module"] = importlib.util.find_spec("cairosvg") is not None
+    except Exception:
+        status["cairosvg_module"] = False
+    status["any_png_backend"] = bool(status["cairosvg_module"] or status["rsvg_convert"] or status["inkscape"]
+                                     or status["imagemagick"] or status["browser"])
+    return status
+
+
+def doctor_command(args):
+    backends = _backend_status()
+    info = {
+        "schema": "series-doctor/v1",
+        "skill": {"name": SKILL_NAME, "version": VERSION, "algorithm_version": core.ALGORITHM_VERSION},
+        "python": sys.version.split()[0],
+        "platform": platform.platform(),
+        "backends": backends,
+        "pip_fallback": "disabled by default; pass --allow-pip to opt in",
+        "recommendation": ("PNG previews can be rendered." if backends["any_png_backend"]
+                           else "No PNG backend found. Install cairosvg / rsvg-convert / Inkscape / Chrome, or run with --skip-png and report the limitation honestly."),
+    }
+    print(json.dumps(info, ensure_ascii=False, indent=2))
+    return 0
+
+
+def batch_command(args):
+    root = Path(args.input_root).resolve()
+    if not root.exists():
+        print(json.dumps({"schema": "series-batch/v1", "status": "error", "error": f"input root not found: {root}"},
+                         ensure_ascii=False))
+        return 1
+    dirs = [p for p in sorted(root.iterdir()) if p.is_dir() and not p.name.startswith(".")]
+    if not dirs:
+        dirs = [root]
+    output_root = Path(args.output_root).resolve()
+    work_root = Path(args.work_root).resolve() if args.work_root else output_root / "_work"
+    results = []
+    for d in dirs:
+        out_dir = output_root / d.name
+        work_dir = work_root / d.name
+        ns = argparse.Namespace(input=str(d), output=str(out_dir), work=str(work_dir), case=None, contract=None,
+                                render_width=args.render_width, skip_png=args.skip_png, limit=0,
+                                allow_pip=args.allow_pip, quiet=True)
+        try:
+            rc = run_pipeline(ns)
+        except Exception as exc:
+            rc = 1
+            results.append({"case_dir": str(d), "exit": rc, "error": str(exc)})
+            continue
+        status = None
+        try:
+            status = read_json(out_dir / "result.json").get("status")
+        except Exception:
+            pass
+        results.append({"case_dir": str(d), "exit": rc, "status": status, "output_dir": str(out_dir)})
+    all_ok = all(r.get("status") == "success" for r in results)
+    print(json.dumps({"schema": "series-batch/v1", "status": "success" if all_ok else "partial",
+                      "cases": len(results), "results": results}, ensure_ascii=False, indent=2))
+    return 0 if all(r.get("exit") == 0 for r in results) else 1
 
 
 # ===========================================================================
@@ -1480,6 +1744,8 @@ def main(argv=None):
     p_run.add_argument("--render-width", type=int, default=None, help="PNG preview width in px")
     p_run.add_argument("--skip-png", action="store_true", help="Skip PNG previews (not recommended unless required)")
     p_run.add_argument("--limit", type=int, default=0, help="Process only the first N figures (debugging)")
+    p_run.add_argument("--allow-pip", action="store_true", help="Opt in to a best-effort pip install cairosvg when no PNG backend exists")
+    p_run.add_argument("--quiet", action="store_true", help="Suppress the final stdout summary (result.json is still written)")
     p_run.set_defaults(func=run_pipeline)
 
     p_apply = sub.add_parser("apply-style", help="Apply a saved style_config.json to a new or replacement SVG")
@@ -1489,6 +1755,8 @@ def main(argv=None):
     p_apply.add_argument("--png", default=None, help="Optional PNG preview output path")
     p_apply.add_argument("--report", default=None, help="Optional JSON report path")
     p_apply.add_argument("--render-width", type=int, default=None)
+    p_apply.add_argument("--allow-pip", action="store_true", help="Opt in to pip install cairosvg fallback")
+    p_apply.add_argument("--quiet", action="store_true", help="Suppress stdout JSON summary")
     p_apply.set_defaults(func=apply_style_command)
 
     p_val = sub.add_parser("validate", help="Validate an output directory produced by run")
@@ -1499,7 +1767,20 @@ def main(argv=None):
     p_prev.add_argument("--svg", required=True)
     p_prev.add_argument("--png", required=True)
     p_prev.add_argument("--width", type=int, default=None)
+    p_prev.add_argument("--allow-pip", action="store_true")
     p_prev.set_defaults(func=preview_command)
+
+    p_doc = sub.add_parser("doctor", help="Report Python/platform info and available PNG raster backends")
+    p_doc.set_defaults(func=doctor_command)
+
+    p_batch = sub.add_parser("batch", help="Run the pipeline over every case sub-directory under an input root")
+    p_batch.add_argument("--input-root", required=True)
+    p_batch.add_argument("--output-root", required=True)
+    p_batch.add_argument("--work-root", default=None)
+    p_batch.add_argument("--render-width", type=int, default=None)
+    p_batch.add_argument("--skip-png", action="store_true")
+    p_batch.add_argument("--allow-pip", action="store_true")
+    p_batch.set_defaults(func=batch_command)
 
     args = parser.parse_args(argv)
     if not getattr(args, "command", None):

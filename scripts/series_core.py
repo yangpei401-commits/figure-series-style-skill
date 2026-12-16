@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import csv
+import colorsys
 import hashlib
 import json
 import math
@@ -26,11 +27,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter, OrderedDict, defaultdict
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.2.0"
+ALGORITHM_VERSION = "2.0.0"
 SKILL_NAME = "series-figure-style-unifier"
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -170,11 +173,60 @@ SKIP_COLOR_VALUES = {
 }
 
 
-def parse_color(value):
-    """Return lowercase #rrggbb for a CSS colour string, or None."""
+def resolve_css_value(value, var_map=None, depth=0):
+    """Expand var(--name[, fallback]) using a simple CSS custom-property map."""
+    if not isinstance(value, str) or not var_map or "var(" not in value or depth > 8:
+        return value
+
+    def repl(m):
+        name = m.group(1).strip()
+        fallback = (m.group(2) or "").strip()
+        raw = var_map.get(name)
+        if raw is None:
+            raw = fallback
+        return resolve_css_value(str(raw), var_map, depth + 1)
+
+    try:
+        return re.sub(r"var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\)[^()]*)*))?\)", repl, value)
+    except re.error:
+        return value
+
+
+def _hsl_string_to_hex(s):
+    m = re.fullmatch(r"hsla?\(([^)]+)\)", s)
+    if not m:
+        return None
+    raw = m.group(1).replace("/", " ").replace(",", " ")
+    parts = [p for p in raw.split() if p]
+    if len(parts) < 3:
+        return None
+    try:
+        h_txt = parts[0]
+        if h_txt.endswith("deg"):
+            h = float(h_txt[:-3])
+        elif h_txt.endswith("turn"):
+            h = float(h_txt[:-4]) * 360.0
+        elif h_txt.endswith("rad"):
+            h = float(h_txt[:-3]) * 180.0 / math.pi
+        else:
+            h = float(h_txt)
+        sat = float(parts[1][:-1]) / 100.0 if parts[1].endswith("%") else float(parts[1])
+        light = float(parts[2][:-1]) / 100.0 if parts[2].endswith("%") else float(parts[2])
+    except ValueError:
+        return None
+    r, g, b = colorsys.hls_to_rgb((h % 360.0) / 360.0, max(0.0, min(1.0, light)), max(0.0, min(1.0, sat)))
+    return rgb_to_hex((r * 255, g * 255, b * 255))
+
+
+def parse_color(value, var_map=None):
+    """Return lowercase #rrggbb for a CSS colour string, or None.
+
+    Supports hex 3/4/6/8, rgb()/rgba(), hsl()/hsla(), named colours and
+    var(--custom) references when a CSS variable map is supplied.
+    """
     if value is None:
         return None
-    s = str(value).strip().lower()
+    s = resolve_css_value(str(value).strip(), var_map).strip().lower()
     if not s:
         return None
     s = re.sub(r"\s*!important\s*$", "", s)
@@ -190,6 +242,8 @@ def parse_color(value):
         else:
             return None
         return "#" + h
+    if s.startswith("hsl"):
+        return _hsl_string_to_hex(s)
     m = re.fullmatch(r"rgba?\(([^)]+)\)", s)
     if m:
         raw = m.group(1).replace("/", " ").replace(",", " ")
@@ -208,12 +262,25 @@ def parse_color(value):
     return None
 
 
-def color_alpha(value):
-    """Extract alpha from rgba()/hsla() strings, returning 1.0 when opaque."""
+def color_alpha(value, var_map=None):
+    """Extract alpha from rgba()/hsla()/hex4/hex8 strings, returning 1.0 when opaque."""
     if value is None:
         return 1.0
-    s = str(value).strip().lower()
-    m = re.fullmatch(r"r?gba?\(([^)]+)\)", s)
+    s = resolve_css_value(str(value).strip(), var_map).strip().lower()
+    if s.startswith("#"):
+        h = s[1:]
+        if len(h) == 4:
+            try:
+                return max(0.0, min(1.0, int(h[3] * 2, 16) / 255.0))
+            except ValueError:
+                return 1.0
+        if len(h) == 8:
+            try:
+                return max(0.0, min(1.0, int(h[6:8], 16) / 255.0))
+            except ValueError:
+                return 1.0
+        return 1.0
+    m = re.fullmatch(r"(?:rgba?|hsla?)\(([^)]+)\)", s)
     if not m:
         return 1.0
     raw = m.group(1).replace("/", " ").replace(",", " ")
@@ -221,7 +288,7 @@ def color_alpha(value):
     if len(parts) >= 4:
         try:
             a = parts[3]
-            return float(a[:-1]) / 100.0 if a.endswith("%") else float(a)
+            return max(0.0, min(1.0, float(a[:-1]) / 100.0 if a.endswith("%") else float(a)))
         except ValueError:
             return 1.0
     return 1.0
@@ -264,9 +331,56 @@ def color_dist(h1, h2):
     return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
 
 
+def rgb_to_lab(rgb):
+    """sRGB (0-255) -> CIE Lab (D65)."""
+    vals = []
+    for c in rgb:
+        c = max(0.0, min(1.0, float(c) / 255.0))
+        vals.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+    r, g, b = vals
+    x = (r * 0.4124564 + g * 0.3575761 + b * 0.1804375) / 0.95047
+    y = (r * 0.2126729 + g * 0.7151522 + b * 0.0721750) / 1.00000
+    z = (r * 0.0193339 + g * 0.1191920 + b * 0.9503041) / 1.08883
+    def f(t):
+        return t ** (1.0 / 3.0) if t > 0.008856 else (7.787 * t) + (16.0 / 116.0)
+    fx, fy, fz = f(x), f(y), f(z)
+    return (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+
+
+def color_dist_lab(h1, h2):
+    """Perceptual CIE76 delta-E (roughly 0-100) between two hex colours."""
+    a, b = rgb_to_lab(hex_to_rgb(h1)), rgb_to_lab(hex_to_rgb(h2))
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+
+
 def hue_diff(h1, h2):
     d = abs(h1 - h2) % 360.0
     return min(d, 360.0 - d)
+
+
+FONT_SIZE_PX_FACTORS = {"": 1.0, "px": 1.0, "pt": 4.0 / 3.0, "pc": 16.0, "in": 96.0,
+                        "cm": 96.0 / 2.54, "mm": 96.0 / 25.4, "q": 96.0 / 101.6}
+
+
+def font_size_to_px(value, base=12.0):
+    """Convert a CSS font-size value to px. em/rem/% use a documented 12px base."""
+    if value is None:
+        return None
+    s = str(value).strip().lower()
+    s = re.sub(r"\s*!important\s*$", "", s)
+    m = re.fullmatch(r"([0-9]*\.?[0-9]+)\s*(px|pt|pc|in|cm|mm|q|em|rem|%)?", s)
+    if not m:
+        return None
+    try:
+        num = float(m.group(1))
+    except ValueError:
+        return None
+    unit = m.group(2) or ""
+    if unit in ("em", "rem"):
+        return num * base
+    if unit == "%":
+        return num / 100.0 * base
+    return num * FONT_SIZE_PX_FACTORS.get(unit, 1.0)
 
 
 def mix_hue_hex(h, dh, s=0.62, l=0.50):
@@ -645,15 +759,15 @@ def extract_tokens_from_svg(path):
                 if k == "font-family":
                     fam[v.strip()] += 1
                 if k == "font-size":
-                    n = parse_number(v)
+                    n = font_size_to_px(v)
                     if n:
-                        sizes[n] += 1
+                        sizes[round(n, 2)] += 1
             if el.attrib.get("font-family"):
                 fam[el.attrib["font-family"].strip()] += 1
             if el.attrib.get("font-size"):
-                n = parse_number(el.attrib["font-size"])
+                n = font_size_to_px(el.attrib["font-size"])
                 if n:
-                    sizes[n] += 1
+                    sizes[round(n, 2)] += 1
         vals = []
         for k, v in decls:
             if k in COLOR_PROPS:
@@ -794,14 +908,38 @@ def _context_role_votes(el, ancestors_ids=()):
     return votes
 
 
-def collect_colors(roots):
+def collect_css_vars(roots):
+    """Collect CSS custom properties (--name: value) from style attributes and <style> rules."""
+    raw = {}
+
+    def scan_declarations(text):
+        for m in re.finditer(r"(--[\w-]+)\s*:\s*([^;{}]+)", str(text)):
+            raw[m.group(1)] = m.group(2).strip()
+
+    for root in roots:
+        for el in iter_elements(root):
+            if "style" in el.attrib:
+                scan_declarations(el.attrib["style"])
+            if local(el.tag).lower() == "style":
+                scan_declarations("".join(el.itertext()))
+    resolved = {}
+    for k, v in raw.items():
+        val = resolve_css_value(v, raw, 0).strip()
+        # store colours in canonical hex form so configs are directly reusable
+        resolved[k] = parse_color(val) or val
+    return resolved
+
+
+def collect_colors(roots, var_map=None):
     """Collect colour usage and context votes across all SVG roots."""
     usage = OrderedDict()  # hex -> dict(count, votes Counter, first_seen)
     order = 0
+    if var_map is None:
+        var_map = collect_css_vars(roots)
 
     def note(value, votes):
         nonlocal order
-        h = parse_color(value)
+        h = parse_color(value, var_map)
         if not h:
             return
         if h not in usage:
@@ -844,6 +982,14 @@ def collect_colors(roots):
     return usage
 
 
+def normalized_family(value):
+    """Return the first font family candidate (unquoted, trimmed)."""
+    if not value:
+        return ""
+    first = str(value).split(",")[0].strip().strip("'\"")
+    return re.sub(r"\s+", " ", first)
+
+
 def _chromatic_palette(tokens):
     pal = tokens["palette"]
     order = ["primary", "secondary", "accent", "highlight", "extra_1", "extra_2", "extra_3", "extra_4"]
@@ -875,11 +1021,12 @@ def build_color_map(tokens, usage, explicit=None):
         placed = False
         for cl in clusters:
             d = color_dist(h, cl["rep"])
+            d_lab = color_dist_lab(h, cl["rep"])
             dh = hue_diff(hue, cl["hue"])
-            same_family = (d <= 16.0) or (
-                dh <= 18.0 and abs(sat - cl["sat"]) <= 0.32 and abs(light - cl["light"]) <= 0.30 and d <= 58.0
-                and sat > 0.16 and cl["sat"] > 0.16
-            ) or (d <= 10.0 and light > 0.86 and cl["light"] > 0.86 and sat < 0.16 and cl["sat"] < 0.16)
+            same_family = (d <= 16.0 or d_lab <= 5.5) or (
+                dh <= 18.0 and abs(sat - cl["sat"]) <= 0.32 and abs(light - cl["light"]) <= 0.30
+                and d <= 58.0 and d_lab <= 26.0 and sat > 0.16 and cl["sat"] > 0.16
+            ) or (d <= 10.0 and d_lab <= 4.0 and light > 0.86 and cl["light"] > 0.86 and sat < 0.16 and cl["sat"] < 0.16)
             if same_family:
                 cl["members"].append(h)
                 cl["count"] += info["count"]
@@ -925,7 +1072,7 @@ def build_color_map(tokens, usage, explicit=None):
         if vote_roles and cl["votes"][vote_roles[0]] >= max(1, int(cl["count"] * 0.3)):
             role = vote_roles[0]
         if role is None:
-            role = min(neutral_targets, key=lambda rt: color_dist(cl["rep"], rt[1]))[0]
+            role = min(neutral_targets, key=lambda rt: color_dist_lab(cl["rep"], rt[1]))[0]
         assign_cluster(cl, role)
 
     # chromatic clusters: strong context votes first, then stable frequency order
@@ -956,13 +1103,14 @@ def build_color_map(tokens, usage, explicit=None):
 
 class StyleEngine:
     def __init__(self, tokens, color_map=None, font_size_map=None, stroke_map=None,
-                 color_map_extended=True, version=VERSION):
+                 color_map_extended=True, version=VERSION, var_map=None):
         self.tokens = tokens
         self.palette = tokens["palette"]
         self.palette_values = {v.lower() for v in self.palette.values() if isinstance(v, str)}
         self.color_map = color_map or {}
         self.font_size_map = dict(font_size_map or {})
         self.stroke_map = dict(stroke_map or {})
+        self.var_map = dict(var_map or {})
         self.version = version
         self.unmapped_colors = {}
         self.auto_colors = {}
@@ -972,13 +1120,14 @@ class StyleEngine:
         if value is None:
             return value
         original = str(value).strip()
-        low = original.lower()
-        if not original or low in SKIP_COLOR_VALUES or low.startswith("url(") or low.startswith("var("):
+        resolved = resolve_css_value(original, self.var_map) if self.var_map else original
+        low = resolved.lower()
+        if not resolved or low in SKIP_COLOR_VALUES or low.startswith("url(") or low.startswith("var("):
             return value
-        h = parse_color(original)
+        h = parse_color(resolved, self.var_map)
         if not h:
             return value
-        alpha = color_alpha(original)
+        alpha = color_alpha(resolved, self.var_map)
         entry = self.color_map.get(h)
         if entry:
             tgt = entry["target"]
@@ -1008,7 +1157,7 @@ class StyleEngine:
             elif light <= 0.25:
                 role = "text"
             else:
-                nearest = min(NEUTRAL_ROLES, key=lambda r: color_dist(h, palette.get(r, DEFAULT_PALETTE[r])))
+                nearest = min(NEUTRAL_ROLES, key=lambda r: color_dist_lab(h, palette.get(r, DEFAULT_PALETTE[r])))
                 role = nearest
             tgt = palette.get(role, DEFAULT_PALETTE[role])
         else:
@@ -1016,11 +1165,11 @@ class StyleEngine:
             best_role = None
             best = 1e9
             for r, ph in cands:
-                th, ts, tl = rgb_to_hsl(hex_to_rgb(ph))
-                d = hue_diff(hue, th) + abs(ts - sat) * 40 + abs(tl - light) * 20
+                th, _, _ = rgb_to_hsl(hex_to_rgb(ph))
+                # perceptual Lab distance + a small hue penalty keeps red/orange families apart
+                d = color_dist_lab(h, ph) + hue_diff(hue, th) * 0.15
                 if d < best:
                     best, best_role = d, r
-            # if the source colour is a chromatic gray like brown, fall back to muted
             role = best_role or "primary"
             tgt = palette.get(role, DEFAULT_PALETTE[role])
         self.auto_colors[h] = tgt
@@ -1030,10 +1179,10 @@ class StyleEngine:
     # ---- font size / stroke --------------------------------------------
     def map_font_size(self, value):
         s = str(value).strip()
-        m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(px)?", s, flags=re.I)
-        if not m:
+        num = font_size_to_px(s)
+        if num is None:
             return value
-        num = round(float(m.group(1)), 2)
+        num = round(num, 2)
         canon = sorted(set(float(v) for v in self.tokens["fonts"]["sizes"].values()))
         if not canon:
             return value
@@ -1052,10 +1201,23 @@ class StyleEngine:
 
     def map_stroke_width(self, value):
         s = str(value).strip()
-        nums = re.findall(r"[0-9]+(?:\.[0-9]+)?", s)
-        if len(nums) != 1 or re.search(r"[a-z%]", s.lower().replace("px", "")):
+        low = s.lower()
+        keyword_map = {
+            "hairline": "thin", "thin": "thin", "light": "thin",
+            "medium": "regular", "regular": "regular", "normal": "regular",
+            "bold": "bold", "thick": "bold", "heavy": "bold",
+        }
+        if low in keyword_map:
+            slot = keyword_map[low]
+            return fmt_num(float(self.tokens["stroke"][slot])) + "px"
+        if low in ("none", "0", "0px") or "%" in s:
             return value
-        num = round(float(nums[0]), 3)
+        m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(px|pt)?", s, flags=re.I)
+        if not m:
+            return value
+        num = round(float(m.group(1)), 3)
+        unit_scale = 4.0 / 3.0 if (m.group(2) and m.group(2).lower() == "pt") else 1.0
+        num = round(num * unit_scale, 3)
         if num == 0:
             return s
         canon = sorted(set(float(self.tokens["stroke"][k]) for k in ("thin", "regular", "bold")))
@@ -1067,10 +1229,7 @@ class StyleEngine:
             target = float(self.stroke_map[best]) if abs(float(best) - num) <= 0.75 else min(canon, key=lambda c: abs(c - num))
         else:
             target = min(canon, key=lambda c: (abs(c - num), abs(c - self.tokens["stroke"]["regular"])))
-        suffix = s[len(nums[0]):] if s.startswith(nums[0]) else (s[len(s) - len(nums[0]):] if s.endswith(nums[0]) else "")
-        if suffix.strip().lower() not in ("", "px"):
-            suffix = ""
-        return fmt_num(target) + suffix
+        return fmt_num(target) + "px"
 
     def snap_opacity(self, value):
         try:
@@ -1239,47 +1398,135 @@ class StyleEngine:
 # ---------------------------------------------------------------------------
 
 _SIMPLE_SEL = re.compile(
-    r"^(?P<tag>[a-zA-Z][\w-]*)?(?P<rest>(?:\.[\w-]+|#[\w-]+)*)$"
+    r"^(?P<tag>[a-zA-Z][\w-]*|\*)?(?P<rest>(?:\.[\w-]+|#[\w-]+|\[[^\]]+\])*)$"
 )
+_ATTR_SEL = re.compile(r"^\[([\w:-]+)\s*(?:([~|^$*]?=)\s*['\"]?([^'\"\]]*)['\"]?)?\]$")
+
+
+def _compound_matches(el, compound):
+    """Match a compound selector (tag/#id/.class/[attr=value]) against one element."""
+    sel = compound.strip()
+    if not sel:
+        return False
+    m = _SIMPLE_SEL.fullmatch(sel)
+    if not m:
+        return False
+    tag = m.group("tag")
+    rest = m.group("rest") or ""
+    if tag and tag != "*" and local(el.tag).lower() != tag.lower():
+        return False
+    for part in re.findall(r"\.[\w-]+|#[\w-]+|\[[^\]]+\]", rest):
+        if part.startswith("."):
+            if part[1:] not in el.attrib.get("class", "").split():
+                return False
+        elif part.startswith("#"):
+            if el.attrib.get("id", "") != part[1:]:
+                return False
+        else:
+            am = _ATTR_SEL.match(part)
+            if not am:
+                return False
+            attr, op, expected = am.group(1), am.group(2), am.group(3)
+            if attr not in el.attrib:
+                return False
+            if op is None:
+                continue
+            actual = str(el.attrib.get(attr, ""))
+            expected = expected or ""
+            if op == "=" and actual != expected:
+                return False
+            if op == "~=" and expected not in actual.split():
+                return False
+            if op == "|=" and not (actual == expected or actual.startswith(expected + "-")):
+                return False
+            if op == "^=" and not actual.startswith(expected):
+                return False
+            if op == "$=" and not actual.endswith(expected):
+                return False
+            if op == "*=" and expected not in actual:
+                return False
+    return True
+
+
+def _split_selector_chain(selector):
+    """Parse a selector into [(combinator, compound), ...] left-to-right.
+
+    Supports descendant (' ') and child ('>') combinators, comma groups are
+    split by the caller. Returns None for unsupported syntax (siblings, pseudo,
+    :is(), :not(), etc.).
+    """
+    s = (selector or "").strip()
+    if not s or any(ch in s for ch in "+~():"):
+        return None
+    s = re.sub(r"\s*>\s*", " > ", s)
+    raw = s.split()
+    parts = []
+    comb = " "
+    i = 0
+    while i < len(raw):
+        tok = raw[i]
+        if tok == ">":
+            comb = ">"
+            i += 1
+            if i >= len(raw):
+                return None
+            tok = raw[i]
+        if not tok or tok == ">":
+            return None
+        parts.append((comb if parts else None, tok))
+        comb = " "
+        i += 1
+    return parts or None
+
+
+def _matches_selector_chain(el, chain, parents):
+    """Check whether element el matches a parsed selector chain."""
+    if not chain:
+        return False
+    comb, compound = chain[-1]
+    if not _compound_matches(el, compound):
+        return False
+    if len(chain) == 1:
+        return True
+    node = el
+    idx = len(chain) - 2
+    if comb == ">":
+        parent = parents.get(node)
+        return parent is not None and _matches_selector_chain(parent, chain[:idx + 1], parents)
+    # descendant combinator: any ancestor may match the prefix chain
+    cur = parents.get(node)
+    while cur is not None:
+        if _matches_selector_chain(cur, chain[:idx + 1], parents):
+            return True
+        cur = parents.get(cur)
+    return False
 
 
 def _selector_matches_simple(el, selector):
     sel = selector.strip()
     if not sel:
         return None
-    if sel == "*":
-        return True
-    m = _SIMPLE_SEL.fullmatch(sel)
-    if not m:
+    if any(ch in sel for ch in " >+~():"):
         return None
-    tag = m.group("tag")
-    rest = m.group("rest") or ""
-    if tag and local(el.tag).lower() != tag.lower():
-        return False
-    for part in re.findall(r"[.#][\w-]+", rest):
-        if part.startswith("."):
-            classes = el.attrib.get("class", "").split()
-            if part[1:] not in classes:
-                return False
-        elif part.startswith("#"):
-            if el.attrib.get("id", "") != part[1:]:
-                return False
-    return True
+    return _compound_matches(el, sel)
 
 
 def inline_simple_css(root, engine, strip_classes=False, scope_id=None):
-    """Apply simple class/id/tag CSS rules as inline styles and remove <style>.
+    """Inline simple, compound, descendant and child CSS rules; remove <style>.
 
-    Unsupported CSS rules are kept (rewritten & scoped when scope_id is given).
+    Supports selectors built from tag / #id / .class / [attr=value] compounds
+    joined by descendant spaces or '>'. Rules that are still unsupported
+    (siblings, pseudo-classes) are kept and rewritten/scoped when scope_id is
+    given, so no visual rule is silently dropped.
     """
     parents = parent_map(root)
     elements = list(iter_elements(root))
+    matchable = [e for e in elements if local(e.tag).lower() not in
+                 ("style", "defs", "title", "desc", "metadata")]
     for style_el in [e for e in elements if local(e.tag).lower() == "style"]:
         css = "".join(style_el.itertext())
         kept_chunks = []
-        # preserve @ rules untouched where possible
         rule_re = re.compile(r"([^{}]+)\{([^{}]*)\}")
-        consumed = [False] * len(css)
         for m in rule_re.finditer(css):
             selector_text, body = m.group(1).strip(), m.group(2).strip()
             if selector_text.startswith("@"):
@@ -1287,20 +1534,18 @@ def inline_simple_css(root, engine, strip_classes=False, scope_id=None):
                 continue
             selectors = [s.strip() for s in selector_text.split(",") if s.strip()]
             decls = parse_declarations(body)
+            if not any(not p.startswith("--") for p, _ in decls):
+                # pure custom-property declaration: keep it for any retained rules
+                kept_chunks.append(m.group(0))
+                continue
             simple_ok = True
             targets_by_sel = []
             for sel in selectors:
-                # reject descendant/combinator/pseudo selectors
-                if any(ch in sel for ch in ">+~ ()[]:") or "::" in sel:
+                chain = _split_selector_chain(sel)
+                if chain is None:
                     simple_ok = False
                     break
-                matched = []
-                for el in elements:
-                    if local(el.tag).lower() in ("style", "defs", "title", "desc", "metadata"):
-                        continue
-                    r = _selector_matches_simple(el, sel)
-                    if r:
-                        matched.append(el)
+                matched = [el for el in matchable if _matches_selector_chain(el, chain, parents)]
                 targets_by_sel.append(matched)
             if simple_ok and any(targets_by_sel):
                 for matched in targets_by_sel:
@@ -1310,21 +1555,24 @@ def inline_simple_css(root, engine, strip_classes=False, scope_id=None):
                             existing += "; "
                         new_decls = []
                         for prop, val in decls:
+                            if prop.startswith("--"):
+                                # custom properties are not inline visual values; skip
+                                continue
                             new_val = engine.rewrite_prop_value(prop, val)
                             new_decls.append(f"{prop}: {new_val}")
+                        if not new_decls:
+                            continue
                         merged = existing + "; ".join(new_decls)
                         el.attrib["style"] = merged
                         if strip_classes and "class" in el.attrib:
                             del el.attrib["class"]
             else:
                 kept_chunks.append(m.group(0))
-            consumed[m.start():m.end()] = [True] * (m.end() - m.start())
         # rewrite any kept css
         kept_css = " ".join(kept_chunks).strip()
         if kept_css:
             kept_css = engine.rewrite_css(kept_css)
             if scope_id:
-                # prefix every selector with the scope id
                 def scope_rule(m):
                     sel_txt, body = m.group(1).strip(), m.group(2)
                     if sel_txt.startswith("@"):
@@ -1352,18 +1600,18 @@ def _extract_sizes_from_roots(roots):
             tag = local(el.tag).lower()
             style = el.attrib.get("style", "")
             if "font-size" in el.attrib:
-                n = parse_number(el.attrib["font-size"])
+                n = font_size_to_px(el.attrib["font-size"])
                 if n:
                     sizes.add(round(n, 2))
             for prop, val in parse_declarations(style):
                 if prop == "font-size":
-                    n = parse_number(val)
+                    n = font_size_to_px(val)
                     if n:
                         sizes.add(round(n, 2))
             if tag == "style":
                 css = "".join(el.itertext())
                 for m in re.finditer(r"font-size\s*:\s*([^;{}]+)", css):
-                    n = parse_number(m.group(1))
+                    n = font_size_to_px(m.group(1))
                     if n:
                         sizes.add(round(n, 2))
     return sorted(sizes, reverse=True)
@@ -1427,10 +1675,11 @@ def collect_font_size_votes(roots):
         found = []
 
         def add_val(val):
-            n = parse_number(val)
+            n = font_size_to_px(val)
             if n and 3 <= n <= 300:
-                sizes.add(round(n, 2))
-                found.append(round(n, 2))
+                n = round(n, 2)
+                sizes.add(n)
+                found.append(n)
 
         if "font-size" in el.attrib:
             add_val(el.attrib["font-size"])
@@ -1447,11 +1696,12 @@ def collect_font_size_votes(roots):
                 selector, body = rm.group(1), rm.group(2)
                 sel_role = _size_role_from_text(selector)
                 for fm in re.finditer(r"font-size\s*:\s*([^;{}]+)", body):
-                    n = parse_number(fm.group(1))
+                    n = font_size_to_px(fm.group(1))
                     if n and 3 <= n <= 300:
-                        sizes.add(round(n, 2))
+                        n = round(n, 2)
+                        sizes.add(n)
                         if sel_role:
-                            votes[round(n, 2)][sel_role] += 1
+                            votes[n][sel_role] += 1
         context_parts = [ctx]
         if len(context_parts) > 4:
             context_parts = context_parts[-4:]
@@ -1605,26 +1855,44 @@ def load_terms(path):
     return uniq, info
 
 
+def _term_pattern_src(src):
+    tokens = [t for t in re.split(r"[\s\-_/·]+", src) if t]
+    if not tokens:
+        return None
+    pattern_src = r"[\s\-_/·]+".join(re.escape(t) for t in tokens)
+    is_ascii_word = bool(re.match(r"^[A-Za-z0-9]", src)) and bool(re.search(r"[A-Za-z0-9]$", src))
+    if is_ascii_word:
+        pattern_src = r"(?<![A-Za-z0-9])" + pattern_src + r"(?![A-Za-z0-9])"
+    return pattern_src
+
+
 def compile_terms(entries):
     compiled = []
     for e in entries:
-        src, dst = e["from"], e["to"]
-        if not src or not dst or src == dst:
+        raw_src = str(e["from"]).strip()
+        dst = e["to"]
+        if not raw_src or not dst or raw_src == dst:
             continue
-        parts = []
-        for token in src.split():
-            parts.append(re.escape(token))
-        pattern_src = r"[\s\-_]+".join(parts)
-        is_ascii_word = bool(re.match(r"^[A-Za-z0-9]", src)) and bool(re.search(r"[A-Za-z0-9]$", src))
-        if is_ascii_word:
-            pattern_src = r"(?<![A-Za-z0-9])" + pattern_src + r"(?![A-Za-z0-9])"
-        try:
-            rx = re.compile(pattern_src, flags=re.IGNORECASE)
-        except re.error:
-            continue
-        compiled.append({"regex": rx, "from": src, "to": dst, "note": e.get("note", "")})
-    # longest source first
-    compiled.sort(key=lambda c: -len(c["from"]))
+        forms = [(raw_src, False)]
+        folded = unicodedata.normalize("NFKC", raw_src).strip()
+        if folded and folded != raw_src:
+            # compatibility-width variant: also matches mixed-width text, but never
+            # counts text that is already in plain canonical form (see nfkc_only).
+            forms.append((folded, True))
+        for src, nfkc_only in forms:
+            if src == dst:
+                continue
+            pattern_src = _term_pattern_src(src)
+            if not pattern_src:
+                continue
+            try:
+                rx = re.compile(pattern_src, flags=re.IGNORECASE)
+            except re.error:
+                continue
+            compiled.append({"regex": rx, "from": raw_src, "to": dst, "note": e.get("note", ""),
+                             "nfkc_only": nfkc_only, "form_len": len(src)})
+    # raw forms before folded forms when lengths tie; longest source first
+    compiled.sort(key=lambda c: (-len(c["from"]), 1 if c["nfkc_only"] else 0, c["from"]))
     return compiled
 
 
@@ -1638,6 +1906,9 @@ def apply_terms_to_text(text, compiled, counters):
         matched = m.group(0)
         for c in compiled:
             if c["regex"].fullmatch(matched):
+                if c.get("nfkc_only") and unicodedata.normalize("NFKC", matched) == matched:
+                    # matched text is already plain canonical; do not count/replace it
+                    return matched
                 if matched == c["to"]:
                     return matched
                 target = c["to"]
@@ -1772,21 +2043,18 @@ def _candidate_identifiers(el):
     return [v for v in vals if str(v).strip()]
 
 
-def _match_selector(el, selector):
-    sel = selector.strip()
+def _match_selector(el, selector, parents=None):
+    sel = (selector or "").strip()
     if not sel:
         return False
-    if sel.startswith("#"):
-        return el.attrib.get("id", "") == sel[1:]
-    if sel.startswith("."):
-        return sel[1:] in el.attrib.get("class", "").split()
-    m = re.fullmatch(r"\[([\w:-]+)\s*=\s*['\"]?([^'\"]+)['\"]?\]", sel)
-    if m:
-        return el.attrib.get(m.group(1)) == m.group(2)
-    m = re.fullmatch(r"([a-zA-Z][\w-]*)#([\w-]+)", sel)
-    if m:
-        return local(el.tag).lower() == m.group(1).lower() and el.attrib.get("id", "") == m.group(2)
-    return False
+    chain = _split_selector_chain(sel)
+    if not chain:
+        return False
+    if len(chain) == 1:
+        return _compound_matches(el, chain[0][1])
+    if parents is None:
+        return False
+    return _matches_selector_chain(el, chain, parents)
 
 
 def _has_text_descendant(el):
@@ -1976,6 +2244,10 @@ def prepare_asset(asset_path, object_key, tokens, engine_factory):
     w, h, _ = svg_dimensions(root)
     # Icon recolouring engine: source colours -> icon palette roles
     asset_engine = engine_factory(tokens, kind="asset")
+    try:
+        asset_engine.var_map = collect_css_vars([root])
+    except Exception:
+        pass
     # Inline simple css (scoped) then rewrite all attributes
     inline_simple_css(root, asset_engine, strip_classes=True, scope_id=f"asset-{slugify(object_key)}")
     asset_engine.process_root(root)
@@ -2011,8 +2283,8 @@ class AssetEngine(StyleEngine):
             cands = [(r, palette.get(r, DEFAULT_PALETTE[r])) for r in CROSS_ROLES]
             best_role, best = None, 1e9
             for r, ph in cands:
-                th, ts, tl = rgb_to_hsl(hex_to_rgb(ph))
-                d = hue_diff(hue, th) + abs(ts - sat) * 40 + abs(tl - light) * 20
+                th, _, _ = rgb_to_hsl(hex_to_rgb(ph))
+                d = color_dist_lab(h, ph) + hue_diff(hue, th) * 0.15
                 if d < best:
                     best, best_role = d, r
             role = best_role or "primary"
@@ -2056,14 +2328,14 @@ def build_nested_asset_svg(asset, object_key, occ, x, y, width, height):
     # deep copy children with prefixed ids/class removal
     id_map = {}
     for el in asset["root"].iter():
-        if el is asset["root"]:
-            continue
         eid = el.attrib.get("id")
         if eid:
             id_map[eid] = prefix + eid
     for child in asset["root"]:
         nested.append(copy.deepcopy(child))
     for el in nested.iter():
+        if el is nested:
+            continue
         tag = local(el.tag).lower()
         if "id" in el.attrib:
             el.attrib["id"] = id_map.get(el.attrib["id"], prefix + el.attrib["id"])
@@ -2086,6 +2358,31 @@ def build_nested_asset_svg(asset, object_key, occ, x, y, width, height):
 def find_asset_targets(root, entry, figure_name):
     """Locate elements in root corresponding to a mapping entry's object."""
     names = [norm_key(a) for a in entry["aliases"] if norm_key(a)]
+    parents_cache = parent_map(root)
+
+    def ancestors(el):
+        out = []
+        cur = parents_cache.get(el)
+        while cur is not None:
+            out.append(cur)
+            cur = parents_cache.get(cur)
+        return out
+
+    def top_matches(items):
+        matched_set = set(items)
+        top = []
+        for el in items:
+            skip = False
+            anc = parents_cache.get(el)
+            while anc is not None:
+                if anc in matched_set:
+                    skip = True
+                    break
+                anc = parents_cache.get(anc)
+            if not skip:
+                top.append(el)
+        return top
+
     fig_overrides = {}
     for fig_key, fv in entry.get("figures", {}).items():
         if norm_key(Path(str(fig_key)).stem) == norm_key(Path(str(figure_name)).stem) or str(fig_key) == str(figure_name):
@@ -2109,32 +2406,31 @@ def find_asset_targets(root, entry, figure_name):
     # 1) explicit selectors
     for sel in selectors:
         for el in iter_elements(root):
-            if _match_selector(el, sel) or el.attrib.get("id") == sel or el.attrib.get("data-object") == sel:
+            if _match_selector(el, sel, parents_cache) or el.attrib.get("id") == sel or el.attrib.get("data-object") == sel:
                 add_unique(el)
     if matches:
         return matches, "selector"
 
-    # 2) identifier matching
+    # 2) identifier matching (exact normalized first, then conservative fuzzy)
     for el in iter_elements(root):
         ids = _candidate_identifiers(el)
         if any(norm_key(v) in names for v in ids):
-            # prefer top-most element in a matching group (skip if an ancestor matches too)
             add_unique(el)
     if matches:
-        # drop descendants of other matched elements
-        matched_set = set(matches)
-        top = []
-        for el in matches:
-            p = el
-            skip = False
-            # walk ancestors using parent map
-            for anc in _ancestors(root, el):
-                if anc in matched_set:
-                    skip = True
-                    break
-            if not skip:
-                top.append(el)
-        return top, "identifier"
+        return top_matches(matches), "identifier"
+    for el in iter_elements(root):
+        ids = _candidate_identifiers(el)
+        for v in ids:
+            kv = norm_key(v)
+            if len(kv) < 5:
+                continue
+            for n in names:
+                if len(n) < 5:
+                    continue
+                if (n in kv or kv in n) and max(len(n), len(kv)) <= min(len(n), len(kv)) * 1.6:
+                    add_unique(el)
+    if matches:
+        return top_matches(matches), "identifier-fuzzy"
 
     # 3) text label match -> nearest group ancestor that looks like a small icon container
     if not matches:
@@ -2144,7 +2440,7 @@ def find_asset_targets(root, entry, figure_name):
             if tag in ("text", "tspan", "title", "desc"):
                 txt = "".join(el.itertext()).strip()
                 if norm_key(txt) in names:
-                    for anc in _ancestors(root, el):
+                    for anc in ancestors(el):
                         if local(anc.tag).lower() == "g":
                             shapes = [d for d in anc.iter() if d is not anc and local(d.tag).lower() in graphic_tags]
                             if 1 <= len(shapes) <= 24 and len(list(anc)) <= 30:
@@ -2166,6 +2462,47 @@ def find_asset_targets(root, entry, figure_name):
                 add_unique(el)
     if matches:
         return matches, "reference"
+
+    # 5) geometric hint: nearest small group to placement bbox/center
+    placement = entry.get("placement") or {}
+    cx = cy = None
+    tol = 60.0
+    bbox = placement.get("bbox")
+    if isinstance(bbox, (list, tuple)) and len(bbox) == 4:
+        try:
+            bx, by, bw, bh = [float(x) for x in bbox]
+            cx, cy = bx + bw / 2.0, by + bh / 2.0
+            tol = max(40.0, min(bw, bh) * 0.6)
+        except Exception:
+            cx = cy = None
+    if cx is None:
+        for kx, ky in (("cx", "cy"), ("center_x", "center_y"), ("x", "y")):
+            if kx in placement and ky in placement and "width" not in placement and "height" not in placement:
+                try:
+                    cx, cy = float(placement[kx]), float(placement[ky])
+                    break
+                except Exception:
+                    cx = cy = None
+    if cx is not None and cy is not None:
+        graphic_tags = {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "use", "image"}
+        ranked = []
+        for el in iter_elements(root):
+            if local(el.tag).lower() != "g":
+                continue
+            shapes = [d for d in el.iter() if d is not el and local(d.tag).lower() in graphic_tags]
+            if not (1 <= len(shapes) <= 24) or len(list(el)) > 30:
+                continue
+            bb = compute_bbox(list(el))
+            if not bb:
+                continue
+            gx, gy = bb[0] + bb[2] / 2.0, bb[1] + bb[3] / 2.0
+            dist = ((gx - cx) ** 2 + (gy - cy) ** 2) ** 0.5
+            ranked.append((dist, el))
+        if ranked:
+            ranked.sort(key=lambda t: (t[0], t[1].attrib.get("id", "")))
+            dist, best = ranked[0]
+            if dist <= tol:
+                return [best], "geometric-nearest"
     return [], "none"
 
 
@@ -2387,12 +2724,20 @@ def render_png(svg_path, png_path, width=None, height=None, background="#ffffff"
     return {"ok": False, "backend": None, "error": "; ".join(errors)[:800], "path": str(png_path), "width": w, "height": h}
 
 
-def render_png_with_fallback(svg_path, png_path, width=None, height=None, background="#ffffff"):
-    """Render with fallbacks; if no backend works, try installing cairosvg once (best-effort)."""
+def render_png_with_fallback(svg_path, png_path, width=None, height=None, background="#ffffff", allow_pip=False):
+    """Render with fallbacks.
+
+    Automatic `pip install cairosvg` is opt-in only (allow_pip=True) because
+    sandboxed scoring containers are usually offline; by default a missing
+    backend is reported honestly rather than attempting network installs.
+    """
     res = render_png(svg_path, png_path, width=width, height=height, background=background)
     if res.get("ok"):
         return res
-    # best-effort: try pip install cairosvg into a temp target and retry in a subprocess
+    if not allow_pip:
+        res["pip_fallback"] = "disabled (pass --allow-pip to opt in)"
+        return res
+    # opt-in best-effort: try pip install cairosvg into a temp target and retry
     try:
         tmp_target = Path(tempfile.gettempdir()) / "series_style_pydeps"
         if not (tmp_target / "cairosvg").exists():

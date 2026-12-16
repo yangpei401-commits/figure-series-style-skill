@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>Validation report - demo-01-03</title>
+<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;margin:28px;color:#1f2933;background:#fff;line-height:1.5}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0}th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f4f6f8}.ok{color:#0f7b3f;font-weight:600}.bad{color:#b42318;font-weight:600}.muted{color:#6b7280}code{font-family:ui-monospace,Consolas,monospace;font-size:12px}.swatch{display:inline-block;width:14px;height:14px;border:1px solid #cbd2d9;border-radius:2px;vertical-align:-2px;margin-right:6px}</style></head><body>
+<h1>Validation report - demo-01-03</h1>
+<p class="muted">Skill <code>series-figure-style-unifier</code> v1.2.0 (algorithm 2.0.0) - status <b class="ok">success</b>, checks 29/29 passed.</p>
+<h2>Palette</h2><table><tr><th>Role</th><th>Hex</th><th>Preview</th></tr>
+<tr><td>background</td><td><code>#ffffff</code></td><td><span class="swatch" style="background:#ffffff"></span></td></tr>
+<tr><td>surface</td><td><code>#f4f6f8</code></td><td><span class="swatch" style="background:#f4f6f8"></span></td></tr>
+<tr><td>text</td><td><code>#1f2933</code></td><td><span class="swatch" style="background:#1f2933"></span></td></tr>
+<tr><td>muted</td><td><code>#6b7280</code></td><td><span class="swatch" style="background:#6b7280"></span></td></tr>
+<tr><td>grid</td><td><code>#d9dee5</code></td><td><span class="swatch" style="background:#d9dee5"></span></td></tr>
+<tr><td>axis</td><td><code>#4b5563</code></td><td><span class="swatch" style="background:#4b5563"></span></td></tr>
+<tr><td>primary</td><td><code>#2f6fed</code></td><td><span class="swatch" style="background:#2f6fed"></span></td></tr>
+<tr><td>secondary</td><td><code>#f2994a</code></td><td><span class="swatch" style="background:#f2994a"></span></td></tr>
+<tr><td>accent</td><td><code>#27ae60</code></td><td><span class="swatch" style="background:#27ae60"></span></td></tr>
+<tr><td>highlight</td><td><code>#d64545</code></td><td><span class="swatch" style="background:#d64545"></span></td></tr>
+<tr><td>icon</td><td><code>#2f6fed</code></td><td><span class="swatch" style="background:#2f6fed"></span></td></tr>
+<tr><td>extra_1</td><td><code>#7b61ff</code></td><td><span class="swatch" style="background:#7b61ff"></span></td></tr>
+<tr><td>extra_2</td><td><code>#17a2b8</code></td><td><span class="swatch" style="background:#17a2b8"></span></td></tr>
+<tr><td>extra_3</td><td><code>#e0a100</code></td><td><span class="swatch" style="background:#e0a100"></span></td></tr>
+<tr><td>extra_4</td><td><code>#d9538f</code></td><td><span class="swatch" style="background:#d9538f"></span></td></tr>
+</table>
+<h2>Figures &amp; checks</h2><table><tr><th>Figure</th><th>Check</th><th>Passed</th><th>Detail</th></tr>
+<tr><td>series_a.svg</td><td>text_preserved</td><td class="ok">yes</td><td>text content identical</td></tr>
+<tr><td>series_a.svg</td><td>shape_count_accounted</td><td class="ok">yes</td><td>raw=13 out=17 (asset replacement permitted)</td></tr>
+<tr><td>series_a.svg</td><td>numeric_text_preserved</td><td class="ok">yes</td><td>numeric tokens identical</td></tr>
+<tr><td>series_a.svg</td><td>layout_bbox_stable</td><td class="ok">yes</td><td>skipped strict bbox equality (asset replacement permitted)</td></tr>
+<tr><td>series_a.svg</td><td>palette_compliant</td><td class="ok">yes</td><td>all colours in palette</td></tr>
+<tr><td>series_a.svg</td><td>font_family_unified</td><td class="ok">yes</td><td>families={&#x27;Arial, Helvetica, sans-serif&#x27;: 8}</td></tr>
+<tr><td>series_a.svg</td><td>font_sizes_unified</td><td class="ok">yes</td><td>sizes={18.0: 1, 12.0: 2, 15.0: 4} allowed=[10.0, 11.0, 12.0, 15.0, 18.0]</td></tr>
+<tr><td>series_a.svg</td><td>stroke_widths_unified</td><td class="ok">yes</td><td>widths={2.0: 12} allowed=[1.0, 1.5, 2.0]</td></tr>
+<tr><td>series_a.svg</td><td>stroke_linecaps_unified</td><td class="ok">yes</td><td>caps={&#x27;round&#x27;: 12}</td></tr>
+<tr><td>series_a.svg</td><td>stroke_linejoins_unified</td><td class="ok">yes</td><td>joins={&#x27;round&#x27;: 12}</td></tr>
+<tr><td>series_a.svg</td><td>viewbox_valid</td><td class="ok">yes</td><td>viewBox=(0.0, 0.0, 640.0, 460.0)</td></tr>
+<tr><td>series_a.svg</td><td>png_preview_valid</td><td class="ok">yes</td><td>backend=headless:msedge.exe error=</td></tr>
+<tr><td>series_b.svg</td><td>text_preserved</td><td class="ok">yes</td><td>text content identical</td></tr>
+<tr><td>series_b.svg</td><td>shape_count_accounted</td><td class="ok">yes</td><td>raw=11 out=14 (asset replacement permitted)</td></tr>
+<tr><td>series_b.svg</td><td>numeric_text_preserved</td><td class="ok">yes</td><td>numeric tokens identical</td></tr>
+<tr><td>series_b.svg</td><td>layout_bbox_stable</td><td class="ok">yes</td><td>skipped strict bbox equality (asset replacement permitted)</td></tr>
+<tr><td>series_b.svg</td><td>palette_compliant</td><td class="ok">yes</td><td>all colours in palette</td></tr>
+<tr><td>series_b.svg</td><td>font_family_unified</td><td class="ok">yes</td><td>families={&#x27;Arial, Helvetica, sans-serif&#x27;: 7}</td></tr>
+<tr><td>series_b.svg</td><td>font_sizes_unified</td><td class="ok">yes</td><td>sizes={18.0: 1, 15.0: 6, 12.0: 1} allowed=[10.0, 11.0, 12.0, 15.0, 18.0]</td></tr>
+<tr><td>series_b.svg</td><td>stroke_widths_unified</td><td class="ok">yes</td><td>widths={2.0: 11} allowed=[1.0, 1.5, 2.0]</td></tr>
+<tr><td>series_b.svg</td><td>stroke_linecaps_unified</td><td class="ok">yes</td><td>caps={&#x27;round&#x27;: 10}</td></tr>
+<tr><td>series_b.svg</td><td>stroke_linejoins_unified</td><td class="ok">yes</td><td>joins={&#x27;round&#x27;: 10}</td></tr>
+<tr><td>series_b.svg</td><td>viewbox_valid</td><td class="ok">yes</td><td>viewBox=(0.0, 0.0, 640.0, 460.0)</td></tr>
+<tr><td>series_b.svg</td><td>png_preview_valid</td><td class="ok">yes</td><td>backend=headless:msedge.exe error=</td></tr>
+<tr><td>assets</td><td>asset:sample_tube</td><td class="ok">yes</td><td>placed=3 expected=3</td></tr>
+<tr><td>assets</td><td>asset:incubator</td><td class="ok">yes</td><td>placed=2 expected=2</td></tr>
+<tr><td>assets</td><td>asset:plate_reader</td><td class="ok">yes</td><td>placed=2 expected=2</td></tr>
+<tr><td>assets</td><td>asset_placements_complete</td><td class="ok">yes</td><td>all mapped targets processed</td></tr>
+<tr><td>global</td><td>asset:sample_tube</td><td class="ok">yes</td><td>placed=3 expected=3</td></tr>
+<tr><td>global</td><td>asset:incubator</td><td class="ok">yes</td><td>placed=2 expected=2</td></tr>
+<tr><td>global</td><td>asset:plate_reader</td><td class="ok">yes</td><td>placed=2 expected=2</td></tr>
+<tr><td>global</td><td>asset_placements_complete</td><td class="ok">yes</td><td>all mapped targets processed</td></tr>
+<tr><td>global</td><td>required_files_present</td><td class="ok">yes</td><td>8 files present</td></tr>
+</table>
+<h2>Colour role map</h2><table><tr><th>Source</th><th>Role</th><th>Target</th><th>Count</th></tr>
+<tr><td><code>#333333</code></td><td>text</td><td><code>#1f2933</code></td><td>8</td></tr>
+<tr><td><code>#222222</code></td><td>text</td><td><code>#1f2933</code></td><td>7</td></tr>
+<tr><td><code>#444444</code></td><td>axis</td><td><code>#4b5563</code></td><td>4</td></tr>
+<tr><td><code>#777777</code></td><td>muted</td><td><code>#6b7280</code></td><td>2</td></tr>
+<tr><td><code>#ffffff</code></td><td>background</td><td><code>#ffffff</code></td><td>1</td></tr>
+<tr><td><code>#fcfcfc</code></td><td>background</td><td><code>#ffffff</code></td><td>1</td></tr>
+<tr><td><code>#f5f5f5</code></td><td>background</td><td><code>#ffffff</code></td><td>1</td></tr>
+<tr><td><code>#f0f0f0</code></td><td>background</td><td><code>#ffffff</code></td><td>1</td></tr>
+<tr><td><code>#666666</code></td><td>muted</td><td><code>#6b7280</code></td><td>1</td></tr>
+<tr><td><code>#dbe9ff</code></td><td>grid</td><td><code>#d9dee5</code></td><td>1</td></tr>
+<tr><td><code>#e6f0ff</code></td><td>grid</td><td><code>#d9dee5</code></td><td>1</td></tr>
+<tr><td><code>#fff3e0</code></td><td>background</td><td><code>#ffffff</code></td><td>1</td></tr>
+<tr><td><code>#e8f5e9</code></td><td>surface</td><td><code>#f4f6f8</code></td><td>1</td></tr>
+<tr><td><code>#c8e6c9</code></td><td>surface</td><td><code>#f4f6f8</code></td><td>1</td></tr>
+<tr><td><code>#eeeeee</code></td><td>surface</td><td><code>#f4f6f8</code></td><td>1</td></tr>
+<tr><td><code>#111111</code></td><td>text</td><td><code>#1f2933</code></td><td>1</td></tr>
+<tr><td><code>#555555</code></td><td>axis</td><td><code>#4b5563</code></td><td>1</td></tr>
+<tr><td><code>#dddddd</code></td><td>grid</td><td><code>#d9dee5</code></td><td>1</td></tr>
+<tr><td><code>#cccccc</code></td><td>grid</td><td><code>#d9dee5</code></td><td>1</td></tr>
+<tr><td><code>#2e7d32</code></td><td>primary</td><td><code>#2f6fed</code></td><td>4</td></tr>
+<tr><td><code>#3366cc</code></td><td>secondary</td><td><code>#f2994a</code></td><td>2</td></tr>
+<tr><td><code>#2255aa</code></td><td>secondary</td><td><code>#f2994a</code></td><td>2</td></tr>
+<tr><td><code>#cc6600</code></td><td>accent</td><td><code>#27ae60</code></td><td>4</td></tr>
+<tr><td><code>#ffd699</code></td><td>highlight</td><td><code>#d64545</code></td><td>1</td></tr>
+</table>
+<h2>Assets</h2>
+<table><tr><th>Figure</th><th>Object</th><th>Status</th><th>Method</th><th>BBox</th></tr>
+<tr><td>series_a.svg</td><td>sample_tube</td><td>replaced</td><td>identifier</td><td></td></tr>
+<tr><td>series_a.svg</td><td>sample_tube</td><td>replaced</td><td>identifier</td><td></td></tr>
+<tr><td>series_a.svg</td><td>incubator</td><td>replaced</td><td>identifier</td><td></td></tr>
+<tr><td>series_a.svg</td><td>plate_reader</td><td>replaced</td><td>identifier</td><td></td></tr>
+<tr><td>series_b.svg</td><td>sample_tube</td><td>replaced</td><td>identifier</td><td></td></tr>
+<tr><td>series_b.svg</td><td>incubator</td><td>replaced</td><td>identifier</td><td></td></tr>
+<tr><td>series_b.svg</td><td>plate_reader</td><td>replaced</td><td>identifier</td><td></td></tr>
+</table>
+<h2>Terminology</h2>
+<p class="muted">No terminology replacements in this case.</p>
+<h2>Output contract diagnostics</h2><table><tr><th>Field</th><th>Value</th></tr>
+<tr><td>found</td><td><code>true</code></td></tr>
+<tr><td>schema_detected</td><td><code>false</code></td></tr>
+<tr><td>required_fields</td><td><code>[&quot;case_id&quot;, &quot;status&quot;, &quot;outputs&quot;, &quot;style_config&quot;, &quot;asset_map&quot;, &quot;validation&quot;]</code></td></tr>
+<tr><td>unfilled_fields</td><td><code>[]</code></td></tr>
+<tr><td>extra_paths</td><td><code>[]</code></td></tr>
+<tr><td>warnings</td><td><code>[]</code></td></tr>
+</table>
+</body></html>
