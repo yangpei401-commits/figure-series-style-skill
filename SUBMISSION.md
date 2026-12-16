@@ -1,6 +1,6 @@
 # SUBMISSION — 科研绘图｜G01 系列图的素材与风格统一
 
-本提交包为可复用 Skill **`series-figure-style-unifier`**（入口 `SKILL.md`，版本 **1.2.0**，算法版本 2.0.0）。
+本提交包为可复用 Skill **`series-figure-style-unifier`**（入口 `SKILL.md`，版本 **1.2.1**，算法版本 2.0.1）。
 
 ## 好任务
 
@@ -56,7 +56,7 @@ python3 <skill_dir>/scripts/unify_series.py validate --output /app/output
 
 **1. 公开材料情况。** 从 Playground 拉取的题目为 `challenge-c6011c12`；公开数据集 `paper2arm-task-challenge-c6011c12-86d907f2@1` 只包含 `public-manifest.json` 与 4 个案例的 `input_manifest.json`（文件清单），没有附带案例 SVG 正文。清单显示 4 个案例的输入形态分别为：`01-01`（2 张系列图 + `style.json`）、`01-02`（3 张系列图 + `style.json`）、`01-03`（2 张系列图 + `style.json` + `assets_map.json` + `sample_tube.svg` / `incubator.svg` / `plate_reader.svg`）、`01-04`（2 张系列图 + `style.json` + `terms.csv`）。因此我按这四种形态自建样例并在本机验证，未声称对官方隐藏样例的结果。
 
-**2. 本地验证结果（均为脚本真实输出，v1.2.0 重新运行）。**
+**2. 本地验证结果（均为脚本真实输出，v1.2.1 重新运行）。**
 
 | 验证 | 形态 | 结果 |
 |---|---|---|
@@ -64,16 +64,17 @@ python3 <skill_dir>/scripts/unify_series.py validate --output /app/output
 | `validation/fixtures/case_b`（2 图 + `style.json` + `assets_map.json` + 3 个带 CSS 的素材 SVG） | 对应 `01-03` | `status=success`，29/29 项检查通过；`sample_tube` 落位 3、`incubator` 2、`plate_reader` 2，全部达到映射要求；素材 CSS 内联并去 class，深色描边统一为 `icon`、浅填充为 `surface`，分组文字保留无重复。 |
 | `validation/fixtures/case_c`（2 图 + `style.json` + `terms.csv`） | 对应 `01-04` | `status=success`，25/25 项检查通过；术语表多类写法共命中 18 处，保留句首/全大写风格，`aria-label` 同步更新，文本/数值校验通过。 |
 | `validation/ref_case`（`style.json` 仅给 `reference_figure`） | 备用输入形态 | `status=success`，25/25 项检查通过；从参考图提取字体/字号/主辅色并完成统一。 |
-| `scripts/self_test.py` | 综合回归 | 输出 `selftest=passed`、`version=1.2.0`、`failures=[]`；demo `29/29`、素材计数 `{sample_tube:3, incubator:2, plate_reader:2}`；`apply-style` 复用 SVG+PNG 成功。 |
+| `scripts/self_test.py` | 综合回归 | 输出 `selftest=passed`、`version=1.2.1`、`failures=[]`；demo `29/29`、素材计数 `{sample_tube:3, incubator:2, plate_reader:2}`、回灌 `roundtrip=identical`；`apply-style` 复用 SVG+PNG 成功。 |
 
 **3. `self_test.py` 额外覆盖的场景（全部通过）。**
 
 - **高级 fixture**：HSL 颜色、CSS `var(--brand)`、后代选择器 `.panel .series`、`13.5pt/1.2em/8.25pt` 字号、`thin` 线宽、嵌套多面板 `<svg>`、梯度 `stop-color`、术语 `incubater` / `colour` / 中文 `孵育器` / 全角 `ｉｎｃｕｂａｔｏｒ` 全部命中；JSON Schema 契约字段被收集，`unfilled_fields == ["custom_metric"]`；`validation_report.html` 生成且内容完整。
 - **素材高级 fixture**：素材内 `linearGradient`/`clipPath` 的 ID 全部加前缀且引用同步改写；文本标签分组以 `text-label` 命中、无标识小分组按 `placement.bbox` 以 `geometric-nearest` 命中。
 - **确定性**：同一输入连续运行两次，`series_a.svg`/`series_b.svg` 哈希一致，`style_config.json` 四类映射与 `validation_report.html` 哈希一致。
+- **自回灌幂等**：把 demo（素材+术语）与素材高级 fixture 产出的 `figures/*.svg` 和 `style_config.json` 放回输入目录再次 `run`，两张 SVG 逐字节不变、校验全过；`style_config.json` 仅按 `tokens` 解析（诊断映射表不污染角色），调色板色保持自身角色、纸白与面板灰不合并、内嵌素材不被二次改写。
 - **异常路径**：缺失素材返回 `partial` 且 `limitations` 说明；畸形 SVG 与空输入返回 `error` 退出码非零且 `result.json` 仍写出；`--quiet` 无 stdout 输出。
-- **CLI**：`doctor` 返回后端状态；`batch` 处理两个案例目录均成功；`--version` 显示 1.2.0。
-- **单元检查**：HSL/命名色解析、CSS 变量解析、hex8/rgba/hsla alpha、pt/em/% 字号换算、`thin` 线宽关键字。
+- **CLI**：`doctor` 返回后端状态；`batch` 处理两个案例目录均成功；`--version` 显示 1.2.1。
+- **单元检查**：HSL/命名色解析、CSS 变量解析、hex8/rgba/hsla alpha、pt/em/% 字号换算、`thin` 线宽关键字、自有 `style_config.json` 解析与 `fonts` 复数键、诊断映射表隔离。
 - **report 可读性**：`validation_report.html` 自包含离线页面，列出限制、色板、逐项检查、映射、CSS 变量、素材落位、术语与契约诊断。
 
 **4. 仍会失败或有限制的情况（真实记录）。**

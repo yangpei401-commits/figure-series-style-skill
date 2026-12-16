@@ -100,7 +100,7 @@ ls -R /app/output
 
 ## 2. 脚本做了什么（判断规则）
 
-- **颜色角色化**：收集源图颜色（含 `hsl()/hsla()`、CSS `var(--x)`、hex4/8 透明度），以 RGB + CIE Lab 距离聚类；带 id/class/祖先分组线索的色值优先语义投票；中性色按 Lab 最近目标角色吸附；彩色按上下文投票或稳定频次顺序映射到 primary → secondary → accent → highlight → extra_*。同一源色跨图一致；fill/stroke/stop-color/CSS 声明/内联 style 全部改写；`none`/`url(...)`/`currentColor` 保持；透明度保留为 `rgba()`。
+- **颜色角色化**：收集源图颜色（含 `hsl()/hsla()`、CSS `var(--x)`、hex4/8 透明度），以 RGB + CIE Lab 距离聚类；带 id/class/祖先分组线索的色值优先语义投票；中性色按 Lab 最近目标角色吸附；彩色按上下文投票或稳定频次顺序映射到 primary → secondary → accent → highlight → extra_*。与调色板**完全相同**的源色保持其自身角色（不参与投票重排），两种不同的调色板色（如纸白 `#ffffff` 与面板 `#f4f6f8`）不会被合并到同一簇，极深色（明度 < 0.22）按中性墨色处理——因此把已统一的图与 `style_config.json` 再次作为输入重跑时结果逐字节不变。同一源色跨图一致；fill/stroke/stop-color/CSS 声明/内联 style 全部改写；`none`/`url(...)`/`currentColor` 保持；透明度保留为 `rgba()`。
 - **字体与字号**：统一 `font-family`（含 CSS 规则与内联 style）；字号支持 `px`/`pt`/`pc`/`in`/`cm`/`mm`/`em`/`rem`/`%`（`em/rem/%` 以 12px 为约定基准），按语义线索（`.title`、`.tick`、`axis-label`、`legend` 等）优先吸附，其余按最近规范字号吸附；字重归一为 normal/strong。
 - **线宽/线端/连接/虚线/透明度/圆角**：吸附到 thin/regular/bold；`thin/hairline/medium/regular/bold/thick` 关键字与 `pt` 线宽可转换；统一 linecap/linejoin/dash/opacity。
 - **CSS 处理**：`<style>` 中 tag/#id/.class/属性选择器的复合选择器，以及后代（空格）与子（`>`）组合器会被内联为属性样式并删除已内联规则；仍无法处理的（兄弟组合器、伪类、`@media`）保留在 `<style>` 中但颜色/字体/字号/线宽声明仍被重写；素材内的规则用 ID 作用域避免污染主图。
@@ -147,6 +147,8 @@ python3 "$SKILL_DIR/scripts/unify_series.py" apply-style \
 ```
 
 无需修改脚本：同一套 token、字体/字号/线宽规则继续生效；新图中未见过的新颜色按 Lab 感知距离和明度/饱和度自动归入最接近的语义角色，并在返回 JSON 的 `new_colors_mapped` 中列出（若语义不对，把该色补进配置的 `color_role_map` 后重跑）。
+
+也可以把 `style_config.json` 与已统一的 SVG 一起放回输入目录直接重跑 `run`：脚本识别自身 `series-style-config/v1` 结构，只读取 `tokens`（忽略 `color_role_map`/`font_size_map`/`stroke_width_map` 等诊断表与规则文本），且对已统一的颜色/字号/线宽/内嵌素材保持原样，输出 SVG 逐字节不变（幂等），可安全用于批量重跑与复检。
 
 ## 6. 参考文档与自测
 

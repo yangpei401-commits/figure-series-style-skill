@@ -219,6 +219,45 @@ def make_mini(base: Path):
 # Test sections
 # ---------------------------------------------------------------------------
 
+def check_rerun_roundtrip(out_dir: Path, tmp: Path, label: str, failures, extra_args=()):
+    """Feed a run's own figures + style_config.json back as input: must be a no-op.
+
+    Guards two failure modes: (a) the skill's own style_config.json is parsed
+    as a generic style file and rotates palette roles, (b) figures already in
+    the target style drift when processed a second time.
+    """
+    replay_in = tmp / f"{label}_replay_in"
+    replay_out = tmp / f"{label}_replay_out"
+    replay_in.mkdir(parents=True, exist_ok=True)
+    figs = sorted((out_dir / "figures").glob("*.svg"))
+    if not figs:
+        failures.append(f"{label}: roundtrip found no output figures")
+        return False
+    for f in figs:
+        shutil.copy(f, replay_in / f.name)
+    shutil.copy(out_dir / "style_config.json", replay_in / "style_config.json")
+    proc = run_cli(["run", "--input", replay_in, "--output", replay_out,
+                    "--work", tmp / f"{label}_replay_work"] + list(extra_args))
+    if proc.returncode != 0:
+        failures.append(f"{label}: roundtrip run exited {proc.returncode}: {proc.stderr[:300]}")
+        return False
+    rp = replay_out / "result.json"
+    if not rp.exists():
+        failures.append(f"{label}: roundtrip result.json missing")
+        return False
+    result = read_json(rp)
+    if result.get("status") != "success" or not result.get("validation", {}).get("passed"):
+        failures.append(f"{label}: roundtrip status={result.get('status')} "
+                        f"passed={result.get('validation', {}).get('passed')} limitations={result.get('limitations')}")
+    ok = True
+    for f in figs:
+        again = replay_out / "figures" / f.name
+        if not again.exists() or core.sha256_file(again) != core.sha256_file(f):
+            failures.append(f"{label}: re-running on own output changed {f.name} (not idempotent)")
+            ok = False
+    return ok
+
+
 def test_demo(tmp: Path, failures):
     out_dir = tmp / "demo_out"
     work_dir = tmp / "demo_work"
@@ -278,9 +317,11 @@ def test_demo(tmp: Path, failures):
         failures.append(f"demo: apply-style output not parseable: {exc}")
     if not reuse_out.exists() or not reuse_png.exists():
         failures.append("demo: reuse svg/png missing")
+    roundtrip_ok = check_rerun_roundtrip(out_dir, tmp, "demo", failures)
     return {"checks": f"{result.get('validation', {}).get('summary', {}).get('checks_passed')}/"
                       f"{result.get('validation', {}).get('summary', {}).get('checks_total')}",
-            "asset_counts": counts}
+            "asset_counts": counts,
+            "roundtrip": "identical" if roundtrip_ok else "failed"}
 
 
 def test_advanced(tmp: Path, failures):
@@ -413,6 +454,7 @@ def test_assets(tmp: Path, failures):
     for el in core.iter_elements(root):
         if el.attrib.get("id", "").startswith("asset-") is False and el.attrib.get("id") in ("body", "clip"):
             failures.append(f"assets: raw asset id leaked: {el.attrib.get('id')}")
+    check_rerun_roundtrip(out_dir, tmp, "assets", failures, extra_args=("--skip-png",))
 
 
 def test_failures(tmp: Path, failures):
@@ -521,6 +563,43 @@ def test_units(failures):
         failures.append(f"unit: stroke keyword failed: {eng.map_stroke_width('thin')}")
     if not str(eng.map_font_size("10pt")).endswith("px"):
         failures.append("unit: font-size unit not converted to px")
+
+    # own style_config.json is read from `tokens` only: diagnostic maps must not leak
+    cfg = {
+        "schema": "series-style-config/v1",
+        "tokens": {
+            "palette": {"background": "#ffffff", "text": "#1f2933", "primary": "#2f6fed", "surface": "#f5f7fa"},
+            "fonts": {"family": "Arial, Helvetica, sans-serif", "sizes": {"title": 18, "label": 12, "tick": 11}},
+            "stroke": {"thin": 1, "regular": 1.5, "bold": 2.5, "linecap": "round", "linejoin": "round", "dash": "6 4"},
+        },
+        "rules": ["Use only the palette colours for every fill, stroke and CSS colour declaration."],
+        "color_role_map": {"#333333": {"role": "axis", "target": "#555555", "count": 4}, "#222222": "primary"},
+        "font_size_map": {"13": 18, "14": 11},
+        "stroke_width_map": {"1.3": 2.5},
+    }
+    t_cfg, m_cfg = core.parse_style_spec(cfg)
+    if not core.is_style_config_spec(cfg) or m_cfg.get("source_format") != "series-style-config":
+        failures.append("unit: own style_config.json not detected")
+    if t_cfg["palette"]["primary"] != "#2f6fed" or t_cfg["palette"]["text"] != "#1f2933" \
+            or t_cfg["palette"]["axis"] != core.DEFAULT_PALETTE["axis"]:
+        failures.append(f"unit: style_config palette drifted: {t_cfg['palette']}")
+    if t_cfg["fonts"]["family"] != "Arial, Helvetica, sans-serif" or t_cfg["fonts"]["sizes"]["label"] != 12 \
+            or t_cfg["fonts"]["sizes"]["title"] != 18:
+        failures.append(f"unit: style_config typography drifted: {t_cfg['fonts']}")
+    if t_cfg["stroke"]["bold"] != 2.5 or m_cfg["rules"]:
+        failures.append(f"unit: style_config stroke/rules drifted: {t_cfg['stroke']} {m_cfg['rules']}")
+
+    # generic parser: plural `fonts` key works, mapping tables are not read as tokens
+    gen = {"fonts": {"family": "Georgia", "sizes": {"title": 20}},
+           "color_role_map": {"#111111": {"role": "text", "target": "#ff0000"}},
+           "font_size_map": {"13": 8}}
+    t_gen, m_gen = core.parse_style_spec(gen)
+    if core.is_style_config_spec(gen):
+        failures.append("unit: plain style spec misdetected as style_config")
+    if t_gen["fonts"]["family"] != "Georgia" or t_gen["fonts"]["sizes"]["title"] != 20:
+        failures.append(f"unit: generic plural fonts parsing failed: {t_gen['fonts']}")
+    if t_gen["palette"]["text"] == "#ff0000" or t_gen["fonts"]["sizes"]["label"] == 8:
+        failures.append("unit: generic parser read diagnostic map as token")
 
 
 # ---------------------------------------------------------------------------

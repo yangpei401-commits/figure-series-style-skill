@@ -32,8 +32,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter, OrderedDict, defaultdict
 from pathlib import Path
 
-VERSION = "1.2.0"
-ALGORITHM_VERSION = "2.0.0"
+VERSION = "1.2.1"
+ALGORITHM_VERSION = "2.0.1"
 SKILL_NAME = "series-figure-style-unifier"
 
 SVG_NS = "http://www.w3.org/2000/svg"
@@ -499,12 +499,125 @@ def _largest_color_like(value):
     return isinstance(value, str) and parse_color(value) is not None
 
 
+STYLE_CONFIG_SCHEMA_PREFIX = "series-style-config/"
+_MAP_CONTAINER_KEYS = {
+    "color_role_map", "colour_role_map", "color_map", "colour_map", "color_mapping", "color_mappings",
+    "font_size_map", "font_sizes_map", "font_map", "font_mapping",
+    "stroke_width_map", "stroke_widths_map", "stroke_map", "stroke_mapping", "mapping", "mappings",
+}
+
+
+def is_style_config_spec(spec):
+    """True when *spec* is a style_config.json emitted by this skill (schema or token shape)."""
+    if not isinstance(spec, dict):
+        return False
+    schema = spec.get("schema")
+    if isinstance(schema, str) and schema.startswith(STYLE_CONFIG_SCHEMA_PREFIX):
+        return True
+    toks = spec.get("tokens")
+    return (isinstance(toks, dict) and isinstance(toks.get("palette"), dict)
+            and ("fonts" in toks or "stroke" in toks)
+            and any(k in spec for k in ("color_role_map", "skill", "source", "rules")))
+
+
+def _finite(value):
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if num != num or num in (float("inf"), float("-inf")):
+        return None
+    return num
+
+
+def parse_style_config_spec(spec):
+    """Read design tokens from a style_config.json produced by this skill.
+
+    Unlike the generic heuristic parser, this reads only the authoritative
+    ``tokens`` section and ignores the diagnostic sections (``color_role_map``,
+    ``font_size_map``, ``stroke_width_map``, ``rules``, ...) so a saved style
+    kit can be fed back into ``run`` as the style source without role drift.
+    """
+    tokens = copy.deepcopy(DEFAULT_TOKENS)
+    meta = {
+        "rules": [],
+        "reference": None,
+        "explicit_color_map": {},
+        "detected": {"palette": [], "font_family": False, "font_sizes": [], "stroke": False},
+        "source_format": "series-style-config",
+        "source_schema": spec.get("schema") if isinstance(spec.get("schema"), str) else None,
+    }
+    raw = spec.get("tokens")
+    if not isinstance(raw, dict):
+        raw = {}
+
+    palette = raw.get("palette") if isinstance(raw.get("palette"), dict) else {}
+    for role in DEFAULT_TOKENS["palette"].keys():
+        val = palette.get(role)
+        h = parse_color(val) if isinstance(val, str) else None
+        if h:
+            tokens["palette"][role] = h
+            meta["detected"]["palette"].append({"role": role, "value": h})
+
+    fonts = raw.get("fonts") if isinstance(raw.get("fonts"), dict) else {}
+    family = fonts.get("family")
+    if isinstance(family, str) and family.strip() and len(family) < 200 and any(ch.isalpha() for ch in family):
+        tokens["fonts"]["family"] = family.strip()
+        meta["detected"]["font_family"] = True
+    sizes = fonts.get("sizes") if isinstance(fonts.get("sizes"), dict) else {}
+    for role in DEFAULT_FONT_SIZES.keys():
+        num = _finite(sizes.get(role))
+        if num is not None and 4 <= num <= 200:
+            tokens["fonts"]["sizes"][role] = num
+            meta["detected"]["font_sizes"].append({"role": role, "value": num})
+    for key in ("weight_normal", "weight_strong"):
+        num = _finite(fonts.get(key))
+        if num is not None and 100 <= num <= 900:
+            tokens["fonts"][key] = int(round(num))
+
+    stroke = raw.get("stroke") if isinstance(raw.get("stroke"), dict) else {}
+    stroke_seen = False
+    for key in ("thin", "regular", "bold"):
+        num = _finite(stroke.get(key))
+        if num is not None and 0.2 <= num <= 20:
+            tokens["stroke"][key] = num
+            stroke_seen = True
+    for key, allowed in (("linecap", ("butt", "round", "square")), ("linejoin", ("miter", "round", "bevel"))):
+        val = stroke.get(key)
+        if isinstance(val, str) and val.strip().lower() in allowed:
+            tokens["stroke"][key] = val.strip().lower()
+    dash = stroke.get("dash")
+    if isinstance(dash, str) and dash.strip():
+        tokens["stroke"]["dash"] = dash.strip()
+    try:
+        thin, reg, bold = (float(tokens["stroke"][k]) for k in ("thin", "regular", "bold"))
+        if not (thin <= reg <= bold):
+            tokens["stroke"]["thin"], tokens["stroke"]["regular"], tokens["stroke"]["bold"] = sorted([thin, reg, bold])
+    except (TypeError, ValueError):
+        pass
+    meta["detected"]["stroke"] = stroke_seen or bool(tokens["stroke"])
+
+    opacity = raw.get("opacity") if isinstance(raw.get("opacity"), dict) else {}
+    for key in DEFAULT_TOKENS["opacity"].keys():
+        num = _finite(opacity.get(key))
+        if num is not None and 0 <= num <= 1:
+            tokens["opacity"][key] = num
+    geometry = raw.get("geometry") if isinstance(raw.get("geometry"), dict) else {}
+    radius = _finite(geometry.get("corner_radius"))
+    if radius is not None and 0 <= radius <= 100:
+        tokens["geometry"]["corner_radius"] = radius
+
+    return tokens, meta
+
+
 def parse_style_spec(spec):
     """Extract design tokens and rules from an arbitrary style.json structure.
 
     Returns (tokens, meta) where tokens is a full token dictionary merged over
     defaults and meta records what was found and any raw rules.
     """
+    if is_style_config_spec(spec):
+        return parse_style_config_spec(spec)
     tokens = copy.deepcopy(DEFAULT_TOKENS)
     meta = {
         "rules": [],
@@ -536,6 +649,9 @@ def parse_style_spec(spec):
     for path, value in leaves:
         if not path:
             continue
+        # diagnostics / mapping tables describe past runs; never read them as tokens
+        if any(_camel_to_snake(seg) in _MAP_CONTAINER_KEYS for seg in path[:-1]):
+            continue
         keys = [_camel_to_snake(p) for p in path]
         joined = " ".join(keys)
         tokens_list = _tokens_of(joined)
@@ -565,16 +681,16 @@ def parse_style_spec(spec):
             continue
 
         # font family
-        if isinstance(value, str) and tset & {"family", "families", "typeface"} and tset & {"font", "text", "typography", "type"}:
+        if isinstance(value, str) and tset & {"family", "families", "typeface", "font_family", "fontfamily"} and tset & {"font", "fonts", "text", "typography", "type"}:
             if len(value) < 160 and any(ch.isalpha() for ch in value):
                 tokens["fonts"]["family"] = value.strip()
                 meta["detected"]["font_family"] = True
             continue
-        if isinstance(value, str) and "font" in tset and "family" in tset:
+        if isinstance(value, str) and (tset & {"font", "fonts"}) and "family" in tset:
             tokens["fonts"]["family"] = value.strip()
             meta["detected"]["font_family"] = True
             continue
-        if isinstance(value, list) and "font" in tset and "family" in tset and value:
+        if isinstance(value, list) and (tset & {"font", "fonts"}) and "family" in tset and value:
             tokens["fonts"]["family"] = ", ".join(str(v) for v in value)
             meta["detected"]["font_family"] = True
             continue
@@ -1013,6 +1129,21 @@ def build_color_map(tokens, usage, explicit=None):
         else:
             remaining[h] = info
 
+    # --- palette-identical colours keep their own role --------------------
+    # A colour equal to a palette entry is canonical: when it anchors a cluster
+    # it keeps its own role instead of being re-labelled by votes, otherwise
+    # re-running the tool on an already unified figure (or a figure drawn from
+    # the style kit) rotates the semantic roles. Clustering itself is unchanged.
+    palette_priority = ["background", "surface", "text", "muted", "grid", "axis", "primary", "secondary",
+                        "accent", "highlight", "icon", "extra_1", "extra_2", "extra_3", "extra_4"]
+    palette_owner = {}
+    for role in palette_priority:
+        val = palette.get(role)
+        if isinstance(val, str):
+            val = parse_color(val) or val.lower()
+            palette_owner.setdefault(val, role)
+    palette_chromatic = set(CHROMATIC_ROLES)
+
     # --- greedy clustering -------------------------------------------------
     clusters = []
     for h, info in sorted(remaining.items(), key=lambda kv: (-kv[1]["count"], kv[1]["first"])):
@@ -1027,6 +1158,11 @@ def build_color_map(tokens, usage, explicit=None):
                 dh <= 18.0 and abs(sat - cl["sat"]) <= 0.32 and abs(light - cl["light"]) <= 0.30
                 and d <= 58.0 and d_lab <= 26.0 and sat > 0.16 and cl["sat"] > 0.16
             ) or (d <= 10.0 and d_lab <= 4.0 and light > 0.86 and cl["light"] > 0.86 and sat < 0.16 and cl["sat"] < 0.16)
+            # two distinct palette colours stand for two different roles
+            # (e.g. paper #ffffff vs panel #f4f6f8) and must never be merged
+            if same_family and h in palette_owner and cl["rep"] in palette_owner \
+                    and palette_owner[h] != palette_owner[cl["rep"]]:
+                same_family = False
             if same_family:
                 cl["members"].append(h)
                 cl["count"] += info["count"]
@@ -1045,7 +1181,9 @@ def build_color_map(tokens, usage, explicit=None):
     # refresh cluster geometry from rep after merges
     for cl in clusters:
         cl["hue"], cl["sat"], cl["light"] = rgb_to_hsl(hex_to_rgb(cl["rep"]))
-        cl["chromatic"] = not (cl["sat"] < 0.22 or cl["light"] > 0.9 or cl["light"] < 0.08)
+        # very dark / very light / low-saturation colours are neutral ink or paper,
+        # even when their technical saturation is slightly above the chroma gate
+        cl["chromatic"] = not (cl["sat"] < 0.22 or cl["light"] > 0.9 or cl["light"] < 0.22)
 
     neutral_targets = [(role, palette.get(role, DEFAULT_PALETTE[role])) for role in NEUTRAL_ROLES]
     chromatic_targets = _chromatic_palette(tokens)
@@ -1068,21 +1206,26 @@ def build_color_map(tokens, usage, explicit=None):
     chromatic_clusters = [c for c in clusters if c["chromatic"]]
     for cl in neutral_clusters:
         vote_roles = [r for r, n in cl["votes"].most_common() if r in NEUTRAL_ROLES]
-        role = None
-        if vote_roles and cl["votes"][vote_roles[0]] >= max(1, int(cl["count"] * 0.3)):
+        role = palette_owner.get(cl["rep"])
+        if role is not None and role not in NEUTRAL_ROLES:
+            role = None
+        if role is None and vote_roles and cl["votes"][vote_roles[0]] >= max(1, int(cl["count"] * 0.3)):
             role = vote_roles[0]
         if role is None:
             role = min(neutral_targets, key=lambda rt: color_dist_lab(cl["rep"], rt[1]))[0]
         assign_cluster(cl, role)
 
-    # chromatic clusters: strong context votes first, then stable frequency order
-    # (primary, secondary, accent, highlight, extra_*) so every figure reuses the
-    # same semantic colour slots instead of merely picking the closest hue.
+    # chromatic clusters: identity (palette colour) first, then strong context
+    # votes, then stable frequency order (primary, secondary, accent, highlight,
+    # extra_*) so every figure reuses the same semantic colour slots.
     chromatic_clusters.sort(key=lambda c: (-c["count"], c["members"][0]))
     for cl in chromatic_clusters:
         role = None
+        anchor = palette_owner.get(cl["rep"])
+        if anchor is not None and anchor in palette_chromatic and anchor not in used_chromatic:
+            role = anchor
         vote_roles = [r for r, n in cl["votes"].most_common() if r in CROSS_ROLES and r not in used_chromatic]
-        if vote_roles and cl["votes"][vote_roles[0]] >= max(2, int(cl["count"] * 0.35)):
+        if role is None and vote_roles and cl["votes"][vote_roles[0]] >= max(2, int(cl["count"] * 0.35)):
             role = vote_roles[0]
         if role is None:
             for r, _h in chromatic_targets:
@@ -1334,6 +1477,10 @@ class StyleEngine:
     def rewrite_element(self, el):
         tag = local(el.tag).lower()
         if not tag:
+            return
+        # embedded asset instances inserted by this skill are already unified;
+        # leaving them untouched keeps a re-run on its own output a no-op
+        if tag == "svg" and (el.attrib.get("data-asset-id") or el.attrib.get("data-asset-source")):
             return
         # inline style
         if "style" in el.attrib:

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 — idempotent replay of own outputs (algorithm 2.0.1)
+
+- `parse_style_spec` now recognizes the skill's own `style_config.json` (`schema: series-style-config/v1` / `tokens` shape) and reads only `tokens`; diagnostic tables (`color_role_map`, `font_size_map`, `stroke_width_map`) and rule text can no longer leak into the palette, typography or stroke scale when a saved style kit is fed back into `run`.
+- Generic style parser: plural `fonts` containers are understood (`fonts.family` / `fonts.sizes.*`), and mapping-table containers (`*_map`, `mapping`) are skipped when scanning tokens.
+- Colour clustering: a source colour equal to a palette entry keeps its own semantic role (instead of being re-labelled by votes/frequency), two distinct palette colours (e.g. paper `#ffffff` vs panel `#f4f6f8`) are never merged into one cluster, and very dark colours (`lightness < 0.22`) count as neutral ink. First-pass results are unchanged; re-running `run` on its own output (figures + `style_config.json`) now reproduces byte-identical SVGs.
+- Embedded asset instances (`<svg data-asset-id=...>`) are left untouched when encountered in a later run.
+- `self_test.py`: demo and asset sections now replay the produced figures + `style_config.json` through `run` and require identical SVG hashes (`roundtrip: identical`); unit checks cover style_config parsing, plural `fonts`, and diagnostic-map isolation.
+
 ## 1.2.0 — optimization pass (algorithm 2.0.0)
 
 ### Robust parsing

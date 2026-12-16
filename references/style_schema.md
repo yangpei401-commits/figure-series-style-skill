@@ -55,12 +55,13 @@
 - **线宽/透明度**：线宽吸附到 thin/regular/bold 三档；透明度吸附到 `opacity` 四档（接近则不补齐为奇数值）；`stroke-linecap/linejoin` 统一；虚线统一为 `stroke.dash`。
 - **CSS**：`<style>` 内的简单/复合选择器、后代与子组合器规则会被内联为属性样式；复杂选择器（兄弟、伪类、`@media`）原样保留但声明值仍被重写。素材内规则用 ID 作用域。
 - **确定性**：同一输入、同一配置重复运行，SVG 输出字节一致，`style_config.json` 的映射表与 `validation_report.html` 一致（`result.json` 的 `generated_at`、`duration_seconds` 为运行信息会变化，不参与内容一致性判断）。
+- **自回灌幂等**：把某次 `run` 产出的 `figures/*.svg` 与 `style_config.json` 放回输入目录再次 `run`，脚本按 `schema: series-style-config/v1` 只读 `tokens`（不读 `color_role_map`/`font_size_map`/`stroke_width_map`/`rules` 等诊断段），并把与调色板相同的颜色、已归一的字号/线宽视作规范值，输出 SVG 逐字节不变；内嵌素材 `<svg data-asset-id=...>` 不再被二次改动。
 
 ## 4. 手动调整风格
 
 若题面给的是文字描述（如“主色 #1F4E79，字体 Helvetica，线宽 1.25”），而 `style.json` 不在或字段不规范：
 
-1. 不要直接改 `style_config.json` 后假装重跑；应构造规范的 `style.json` 到工作目录的输入副本中，再执行 `run`。
+1. 不要把 `style_config.json` 当成普通 `style.json` 手工改字段后假装重跑；应构造规范的 `style.json` 到工作目录的输入副本中，再执行 `run`（脚本虽能识别自身 `series-style-config/` 结构并只读取 `tokens`，但手改配置仍以标准 `style.json` 为准）。
 2. 最小示例：
 
 ```json
