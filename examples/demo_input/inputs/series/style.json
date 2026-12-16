@@ -1,0 +1,23 @@
+{
+  "name": "Lab workflow profile",
+  "palette": {
+    "background": "#FFFFFF",
+    "surface": "#F4F6F8",
+    "text": "#1F2933",
+    "muted": "#6B7280",
+    "grid": "#D9DEE5",
+    "axis": "#4B5563",
+    "primary": "#2F6FED",
+    "secondary": "#F2994A",
+    "accent": "#27AE60",
+    "highlight": "#D64545",
+    "icon": "#2F6FED"
+  },
+  "font_family": "Arial, Helvetica, sans-serif",
+  "font_sizes": {"title": 18, "subtitle": 15, "label": 12, "tick": 11, "annotation": 11, "small": 10},
+  "stroke": {"thin": 1, "regular": 1.5, "bold": 2},
+  "rules": [
+    "Every object named in assets_map must use the provided asset icon; do not redraw it by hand.",
+    "Preserve the number and placement of each object and all text labels."
+  ]
+}

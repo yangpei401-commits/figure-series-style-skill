@@ -1,0 +1,22 @@
+{
+  "assets": [
+    {
+      "object": "sample_tube",
+      "asset": "sample_tube.svg",
+      "aliases": ["sample tube", "tube", "sample-tube"],
+      "count": 3
+    },
+    {
+      "object": "incubator",
+      "asset": "incubator.svg",
+      "aliases": ["incubator", "culture incubator"],
+      "count": 2
+    },
+    {
+      "object": "plate_reader",
+      "asset": "plate_reader.svg",
+      "aliases": ["plate reader", "microplate reader"],
+      "count": 2
+    }
+  ]
+}

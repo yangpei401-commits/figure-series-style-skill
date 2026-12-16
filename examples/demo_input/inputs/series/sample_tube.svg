@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <style>
+    .st0 { fill: none; stroke: #000000; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .st1 { fill: #e8e8e8; stroke: #333333; stroke-width: 2; }
+    .st2 { fill: #ff0000; }
+  </style>
+  <path class="st0" d="M24 8 h16 M26 8 v30 a10 10 0 0 0 20 0 v-30 M26 26 h20"/>
+  <path class="st1" d="M26 34 h20 v6 a10 10 0 0 1 -20 0 z"/>
+  <circle class="st2" cx="46" cy="14" r="2.5"/>
+</svg>

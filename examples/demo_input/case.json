@@ -1,0 +1,18 @@
+{
+  "case_id": "demo-assets-terms",
+  "title": "Lab workflow with preferred terminology",
+  "instruction": "Unify both workflow figures, replace hand-drawn objects with the provided assets and use the preferred glossary term.",
+  "output_contract": {
+    "files": [
+      "figures/{figure}.svg",
+      "figures/{figure}.png",
+      "style_config.json",
+      "asset_map.json",
+      "terms_map.json",
+      "result.json"
+    ],
+    "result_json": {
+      "required_fields": ["case_id", "status", "summary", "outputs", "style_config", "asset_map", "terms_map", "validation"]
+    }
+  }
+}

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="460" viewBox="0 0 640 460">
+  <rect x="0" y="0" width="640" height="460" fill="#FFFFFF"/>
+  <text x="32" y="40" font-family="Arial" font-size="20" font-weight="bold" fill="#222222">A. Sample preparation workflow</text>
+  <text x="32" y="68" font-family="Arial" font-size="13" fill="#666666">Manual schematic icons drawn inconsistently</text>
+
+  <g id="icon-sample-tube-1" class="icon sample-tube" aria-label="sample tube">
+    <rect x="76" y="150" width="34" height="86" rx="10" fill="#dbe9ff" stroke="#3366cc" stroke-width="2.2"/>
+    <line x1="76" y1="176" x2="110" y2="176" stroke="#3366cc" stroke-width="2.2"/>
+    <text x="93" y="266" font-family="Arial" font-size="14" fill="#333333" text-anchor="middle">Sample tube</text>
+  </g>
+
+  <g id="icon-incubator" class="icon incubator" aria-label="incubator">
+    <rect x="224" y="140" width="112" height="100" rx="4" fill="#fff3e0" stroke="#cc6600" stroke-width="2.6"/>
+    <rect x="236" y="154" width="44" height="30" fill="#ffd699" stroke="#cc6600" stroke-width="1.8"/>
+    <circle cx="312" cy="170" r="7" fill="none" stroke="#cc6600" stroke-width="1.8"/>
+    <line x1="248" y1="212" x2="312" y2="212" stroke="#cc6600" stroke-width="1.8"/>
+    <text x="280" y="266" font-family="Arial" font-size="14" fill="#333333" text-anchor="middle">Incubator</text>
+  </g>
+
+  <g id="icon-plate-reader" class="icon plate-reader" aria-label="plate reader">
+    <rect x="420" y="160" width="132" height="82" rx="6" fill="#e8f5e9" stroke="#2e7d32" stroke-width="2.6"/>
+    <rect x="434" y="172" width="62" height="38" rx="2" fill="#c8e6c9" stroke="#2e7d32" stroke-width="1.8"/>
+    <circle cx="520" cy="180" r="6" fill="#2e7d32"/>
+    <circle cx="520" cy="202" r="6" fill="#2e7d32"/>
+    <text x="486" y="266" font-family="Arial" font-size="14" fill="#333333" text-anchor="middle">Plate reader</text>
+  </g>
+
+  <g id="icon-sample-tube-2" class="icon sample-tube" aria-label="sample tube">
+    <rect x="92" y="330" width="30" height="72" rx="9" fill="#e6f0ff" stroke="#2255aa" stroke-width="2"/>
+    <line x1="92" y1="352" x2="122" y2="352" stroke="#2255aa" stroke-width="2"/>
+    <text x="107" y="424" font-family="Arial" font-size="14" fill="#333333" text-anchor="middle">Sample tube</text>
+  </g>
+
+  <text x="608" y="440" font-family="Arial" font-size="12" fill="#777777" text-anchor="end">Scheme not to scale</text>
+</svg>
