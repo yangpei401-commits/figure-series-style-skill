@@ -71,4 +71,4 @@ python3 <skill_dir>/scripts/unify_series.py validate --output /app/output
 - PNG 预览依赖运行环境：本机通过无头 Edge 成功；脚本按 cairosvg → rsvg-convert → inkscape → ImageMagick → 无头 Chromium/Edge → 临时 `pip install cairosvg` 依次尝试。如果测试容器所有后端与网络都不可用，PNG 检查会失败并把状态标为 `partial`，此时仍交付有效 SVG 并在 `limitations` 如实说明，不会伪造 PNG。
 - 术语替换只处理 `terms.csv` 列出的变体（精确/词边界/连字符与空格变体、英文大小写不敏感），不做未列出的翻译或语义改写；`terms.csv` 若表头与列方向特殊导致 0 命中，会在 `terms_map.json` 与 `limitations` 中提示。
 - 位图输入只提供降级说明，本次未用位图样例执行验证。
-- 本提交未包含 GitHub 公开链接文件（如评审需要，可由提交者补充有效的公开仓库链接）。
+- GitHub 公开链接已写入提交目录根路径 `GITHUB_URL.txt`：`https://github.com/yangpei401-commits/figure-series-style-skill`（仓库根即本提交包内容，入口为 `SKILL.md`）；已用未登录请求确认仓库页面与该文件可公开访问。仓库内文件与提交包一致，不含账号、密码、令牌或 API Key。
