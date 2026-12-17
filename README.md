@@ -7,7 +7,7 @@ A reusable Skill that turns a set of inconsistently styled scientific SVG figure
 - **Core library (stdlib only):** `scripts/series_core.py`
 - **Regression suite:** `python3 scripts/self_test.py`
 - **Submission write-up:** `SUBMISSION.md`
-- **Version / changes:** v1.2.1, see [`CHANGELOG.md`](CHANGELOG.md)
+- **Version / changes:** v1.2.2, see [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Quick start
 

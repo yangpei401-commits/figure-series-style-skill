@@ -19,6 +19,8 @@ description: 为论文或汇报制作/修订系列科研插图时使用：依据
 
 ## 1. 工作流程（按顺序执行）
 
+> **执行纪律（很重要）**：`scripts/` 下两个 `.py` 合计约 200 KB，**不要通读源码**，也不要手工重画 SVG。直接执行第 2 步的 `run` 命令即可一次产出全部标准交付物；只有 `run` 返回非零或 `status=error` 时，才读 stderr 最后 20 行和 `references/troubleshooting.md` 定位。正常情况 **2–4 次工具调用、1–2 分钟**即可完成，不要调用外部生图/编辑模型（平台模型请求预算有限，容易超时）。只有 `run` 输出 `"status": "success"` 且 `"validation_passed": true` 时才进入交付核对；若因契约路径特殊而未通过，按第 3 步修正后重跑。
+
 ### 第 1 步：读取题目输入（必须先做）
 
 ```bash
@@ -54,7 +56,7 @@ python3 "$SKILL_DIR/scripts/unify_series.py" run \
 
 （也可直接写脚本绝对路径。默认输出目录就是 `/app/output`。`run` 末尾打印 JSON 摘要；加 `--quiet` 可静默，结果仍写入 `result.json`。）
 
-脚本会自动：识别 `series_*.svg` 等图稿、`style.json`（含参考图/常见字段变体）、`assets_map.json`、素材 SVG、`terms.csv`、`output_contract`（含 JSON Schema 的 `properties/required`）；解析目标风格 token；按语义角色统一配色/字体/字号/线宽/圆角/透明度（支持 `hsl()/hsla()`、`rgba()`、8 位 hex、CSS `var(--x)`、`pt/em/rem/%` 字号与 `thin/medium/thick` 线宽关键字）；内联常见 CSS 规则（含后代/子组合器）；按 `terms.csv` 替换文字与无障碍标签；按素材表嵌入规范化后的素材；渲染 PNG；写出配置、`validation_report.html` 与 `result.json`；最后运行自检。
+脚本会自动：识别 `series_*.svg` 等图稿、`style.json`（含参考图/常见字段变体）、`assets_map.json`、素材 SVG、`terms.csv`、`output_contract`（含 JSON Schema 的 `properties/required`，以及 `figures/{figure}.svg` 等模板路径和 `style.json` 之类的别名路径）；解析目标风格 token；按语义角色统一配色/字体/字号/线宽/圆角/透明度（支持 `hsl()/hsla()`、`rgba()`、8 位 hex、CSS `var(--x)`、`pt/em/rem/%` 字号与 `thin/medium/thick` 线宽关键字）；内联常见 CSS 规则（含后代/子组合器）；按 `terms.csv` 替换文字与无障碍标签；按素材表嵌入规范化后的素材；渲染 PNG；写出配置、`validation_report.html` 与 `result.json`；最后运行自检。若 `run` 打印 `validation_passed: true` 且 `status: success`，通常**无需再手工改任何文件**。
 
 **批量处理多个案例目录：**
 

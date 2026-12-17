@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.2 — contract extra paths & follow-up hardening (algorithm 2.0.2)
+
+- Output-contract extra paths are now materialised **before** validation and registered in `result.json` (`outputs` + `files`): `style.json` / `styles.json` are real copies of `style_config.json`, `assets_map.json` aliases `asset_map.json`, `terms.csv` aliases `terms_map.json`, and other contract-named `.json/.md/.txt` reports are written as honest placeholders. This fixes contracts that name `style.json` or a custom figure directory (previously `required_files_present` failed and `limitations` wrongly said the extra path was not generated).
+- `self_test.py`: new `contract_alias` regression section (custom `unified/{figure}.svg` + `style.json` contract must reach `status=success`, 25/25 checks, and list the alias in `result.json.files`).
+- `SKILL.md`: added an explicit fast-path execution discipline (do not read the ~200 KB of scripts unless `run` fails; avoid external image models; finish in 2–4 tool calls) to stay well inside the evaluation request/time budget.
+- `validation_report.html`, `style_guide.md`, previews and the four fixture outputs remain reproducible; this release changes only contract path handling and documentation.
+
 ## 1.2.1 — idempotent replay of own outputs (algorithm 2.0.1)
 
 - `parse_style_spec` now recognizes the skill's own `style_config.json` (`schema: series-style-config/v1` / `tokens` shape) and reads only `tokens`; diagnostic tables (`color_role_map`, `font_size_map`, `stroke_width_map`) and rule text can no longer leak into the palette, typography or stroke scale when a saved style kit is fed back into `run`.

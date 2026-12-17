@@ -32,8 +32,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter, OrderedDict, defaultdict
 from pathlib import Path
 
-VERSION = "1.2.1"
-ALGORITHM_VERSION = "2.0.1"
+VERSION = "1.2.2"
+ALGORITHM_VERSION = "2.0.2"
 SKILL_NAME = "series-figure-style-unifier"
 
 SVG_NS = "http://www.w3.org/2000/svg"

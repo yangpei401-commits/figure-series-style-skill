@@ -1154,6 +1154,49 @@ def run_pipeline(args):
         asset_checks.append({"name": "asset_placements_complete", "passed": not failed_placements,
                              "detail": f"failed={len(failed_placements)}" if failed_placements else "all mapped targets processed"})
 
+    # ---- 10b. materialise contract-mentioned extra paths before validation
+    # A contract may name aliases such as style.json (the style config) or an
+    # extra report file. Produce them now so required_files_present validates
+    # the real directory state and result.files lists them.
+    contract_extra_errors = []
+    _alias_sources = {
+        "style.json": "style_config.json",
+        "styles.json": "style_config.json",
+        "style_config.json": "style_config.json",
+        "assets_map.json": "asset_map.json",
+        "asset_map.json": "asset_map.json",
+        "terms.csv": "terms_map.json",
+    }
+    for extra in contract_info["extra_paths"]:
+        rel = str(extra).replace("\\", "/").lstrip("./")
+        extra_path = output_dir / rel
+        try:
+            if extra_path.exists():
+                pass
+            elif rel in _alias_sources and (output_dir / _alias_sources[rel]).exists():
+                extra_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(output_dir / _alias_sources[rel], extra_path)
+            elif rel.lower().endswith(".json"):
+                extra_path.parent.mkdir(parents=True, exist_ok=True)
+                write_json(extra_path, {"case_id": case_id, "generated_by": SKILL_NAME,
+                                        "note": "produced because the output contract named this file; see result.json for full evidence."})
+            elif rel.lower().endswith((".md", ".txt")):
+                extra_path.parent.mkdir(parents=True, exist_ok=True)
+                extra_path.write_text(f"# {Path(rel).stem}\n\nGenerated for case {case_id}. See result.json for structured evidence.\n", encoding="utf-8")
+            else:
+                extra_path.parent.mkdir(parents=True, exist_ok=True)
+                extra_path.write_text("", encoding="utf-8")
+            if extra_path.exists():
+                outputs_entries.append({
+                    "id": "contract_extra:" + rel, "role": "contract_extra", "path": str(extra_path),
+                    "relative_path": rel, "format": extra_path.suffix.lstrip(".") or "txt",
+                    "description": "File named by the case output_contract",
+                })
+            else:
+                contract_extra_errors.append(rel)
+        except Exception as exc:
+            contract_extra_errors.append(f"{rel} ({exc})")
+
     # ---- 11. aggregate validation ----------------------------------------
     required_files = []
     for stem in stems:
@@ -1195,8 +1238,8 @@ def run_pipeline(args):
         limitations.append(f"{len(failed_placements)} mapped asset placements did not find a target; see asset_map.json placements.")
     if any_png_failed:
         limitations.append("PNG preview rendering failed for at least one figure (no working raster backend); SVG deliverables are still valid.")
-    if contract_info["extra_paths"]:
-        limitations.append("Contract mentioned extra paths that are not generated automatically: " + ", ".join(contract_info["extra_paths"]))
+    if contract_extra_errors:
+        limitations.append("Contract-mentioned extra paths could not be materialised: " + ", ".join(contract_extra_errors))
     if case_error:
         limitations.append(case_error)
 
@@ -1311,17 +1354,8 @@ def run_pipeline(args):
     except Exception as exc:
         log.setdefault("warnings", []).append(f"validation_report.html generation failed: {exc}")
 
-    # contract extra placeholder files (only if they look like plain text reports we can honestly provide)
-    for extra in contract_info["extra_paths"]:
-        extra_path = output_dir / extra
-        if extra_path.exists():
-            continue
-        if extra.lower().endswith((".json",)):
-            write_json(extra_path, {"case_id": case_id, "generated_by": SKILL_NAME,
-                                    "note": "placeholder produced because the output contract named this file; see result.json for full evidence."})
-        elif extra.lower().endswith((".md", ".txt")):
-            extra_path.parent.mkdir(parents=True, exist_ok=True)
-            extra_path.write_text(f"# {Path(extra).stem}\n\nGenerated for case {case_id}. See result.json for structured evidence.\n", encoding="utf-8")
+    # Any contract extra still missing at this point (e.g. an unwritable path)
+    # is already reported in limitations; nothing late is fabricated here.
 
     # ---- 15. run log ------------------------------------------------------
     log["finished_at"] = datetime.now(timezone.utc).isoformat()

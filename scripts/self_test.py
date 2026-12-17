@@ -538,6 +538,36 @@ def test_cli(tmp: Path, failures):
         failures.append(f"batch: output not parseable: {exc} {proc_b.stdout[:300]}")
 
 
+def test_contract_alias(tmp: Path, failures):
+    """A contract that names style.json (instead of style_config.json) must be satisfied."""
+    base = tmp / "alias_in"
+    make_mini(base)
+    write_text(base / "case.json", json.dumps({
+        "case_id": "selftest-alias",
+        "output_contract": {
+            "files": ["unified/{figure}.svg", "style.json"],
+            "result_json": {"required_fields": ["case_id", "status", "outputs", "validation"]},
+        },
+    }))
+    out = tmp / "alias_out"
+    proc = run_cli(["run", "--input", base, "--output", out, "--work", tmp / "alias_work", "--skip-png", "--quiet"])
+    if proc.returncode != 0 or not (out / "result.json").exists():
+        failures.append(f"contract-alias: exit {proc.returncode}: {proc.stderr[:300]}")
+        return
+    r = read_json(out / "result.json")
+    if not (out / "unified" / "series_a.svg").exists():
+        failures.append("contract-alias: custom figure path not written")
+    if not (out / "style.json").exists():
+        failures.append("contract-alias: style.json alias not materialised")
+    if (out / "style.json").exists() and (out / "style_config.json").exists():
+        if (out / "style.json").read_bytes() != (out / "style_config.json").read_bytes():
+            failures.append("contract-alias: style.json is not a copy of style_config.json")
+    if "style.json" not in r.get("files", []):
+        failures.append("contract-alias: style.json missing from result.files")
+    if r.get("status") != "success" or not r.get("validation", {}).get("passed"):
+        failures.append(f"contract-alias: status={r.get('status')} limitations={r.get('limitations')}")
+
+
 def test_units(failures):
     if core.parse_color("hsl(0, 100%, 50%)") != "#ff0000":
         failures.append(f"unit: hsl parse failed: {core.parse_color('hsl(0, 100%, 50%)')}")
@@ -616,6 +646,7 @@ def main():
         ("advanced", lambda: test_advanced(tmp, failures)),
         ("assets", lambda: test_assets(tmp, failures)),
         ("failures", lambda: test_failures(tmp, failures)),
+        ("contract_alias", lambda: test_contract_alias(tmp, failures)),
         ("cli", lambda: test_cli(tmp, failures)),
     ]
     for name, fn in sections:
